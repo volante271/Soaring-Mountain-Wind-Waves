@@ -34,7 +34,8 @@ export interface Profile {
 }
 
 export const DZ = 200;
-export const NZ = 81;
+/** 22 km nad okolím: nad stropem 13 km zbývá místo pro tlumicí vrstvu */
+export const NZ = 111;
 
 /** Dodané hodnoty sondáže → hladiny. Chybějící hodnoty přeskočí. */
 export function parseSounding(d: Record<string, (number | null)[]>, i: number): SoundingLevel[] {
@@ -127,6 +128,21 @@ export function buildProfile(levels: SoundingLevel[], ref: number): Profile {
     for (let k = 0; k < kMin; k++) {
         n2[k] = n2[kMin];
     }
+    // V nasyceném vzduchu uvolněné teplo stabilitu snižuje: N² = g/T (dT/dz + Γm)
+    const lnP = make(i => Math.log(L[i].p), -1 / 6500);
+    for (let k = 0; k < NZ; k++) {
+        const wet = Math.min(1, Math.max(0, 1.5 - spread[k]));
+        if (wet > 0) {
+            const a = Math.max(0, k - 1);
+            const b = Math.min(NZ - 1, k + 1);
+            const T = temp[k];
+            const es = 6.112 * Math.exp((17.67 * (T - 273.15)) / (T - 29.65));
+            const r = (0.622 * es) / Math.max(1, Math.exp(lnP[k]) - es);
+            const gm = (0.00976 * (1 + (2.5e6 * r) / (287 * T))) / (1 + (2.5e6 ** 2 * r * 0.622) / (1005 * 287 * T * T));
+            const moist = (9.81 / T) * ((temp[b] - temp[a]) / ((b - a) * DZ) + gm);
+            n2[k] = Math.min(n2[k], (1 - wet) * n2[k] + wet * moist);
+        }
+    }
     n2 = smooth(n2, 4).map(x => Math.max(1e-6, x)) as Float64Array<ArrayBuffer>;
 
     const second = (a: Float64Array) => {
@@ -154,3 +170,28 @@ export function windAt(p: Profile, alt: number): { speed: number; dir: number } 
         dir: ((Math.atan2(-u, -v) * 180) / Math.PI + 360) % 360,
     };
 }
+
+/** Vážený průměr profilů (všechny mají stejnou síť). */
+export function blendProfiles(ps: Profile[], w: number[]): Profile {
+    if (ps.length === 1) {
+        return ps[0];
+    }
+    const mix = (f: (p: Profile) => Float64Array) => {
+        const r = new Float64Array(NZ);
+        ps.forEach((p, i) => f(p).forEach((x, k) => (r[k] += w[i] * x)));
+        return r;
+    };
+    return {
+        ...ps[0],
+        u: mix(p => p.u), v: mix(p => p.v), uzz: mix(p => p.uzz), vzz: mix(p => p.vzz),
+        n2: mix(p => p.n2), temp: mix(p => p.temp), spread: mix(p => p.spread),
+        topData: Math.min(...ps.map(p => p.topData)),
+    };
+}
+
+/** Hustota vzduchu vůči hladině moře ve standardní atmosféře. */
+export const densityRatio = (alt: number): number =>
+    alt < 11000 ? Math.pow(1 - 2.25577e-5 * alt, 4.2559) : 0.2971 * Math.exp((11000 - alt) / 6341.6);
+
+/** Opadání v dané výšce ze zadané hodnoty pro 0 m MSA. */
+export const sinkAt = (sink: number, alt: number): number => sink / Math.sqrt(densityRatio(alt));

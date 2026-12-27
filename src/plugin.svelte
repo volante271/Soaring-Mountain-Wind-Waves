@@ -1,105 +1,153 @@
 <div class="plugin__mobile-header">{title}</div>
 <section class="plugin__content">
-    <div
-        class="plugin__title plugin__title--chevron-back"
-        on:click={() => bcast.emit('rqstOpen', 'menu')}
-    >
-        {title}
+    <div class="plugin__title plugin__title--chevron-back" on:click={() => bcast.emit('rqstOpen', 'menu')}>{title}</div>
+
+    <div class="hv-tabs" role="tablist">
+        {#each TABS as [id, label]}
+            <button role="tab" aria-selected={tab === id} on:click={() => setTab(id)}>{label}</button>
+        {/each}
     </div>
 
-    <p class="hint">
+    {#if tab === 'help'}
+        <Help />
+    {:else}
+    <p class="hv-hint">
         Klikněte do mapy v horách. Klik uvnitř spočtené oblasti posune řez, klik mimo ni spočítá novou.
     </p>
 
-    <div class="row">
+    <div class="hv-row">
         <label>
             Model
             <select bind:value={model} on:change={() => loc && load(loc.lat, loc.lon)}>
                 {#each MODELS as [id, label]}<option value={id}>{label}</option>{/each}
             </select>
         </label>
+    </div>
+    <div class="hv-row">
         <label>
             Vrstva
             <select bind:value={layer} on:change={redraw}>
-                {#each LAYERS as [id, label]}<option value={id}>{label}</option>{/each}
+                {#each layers as [id, label]}<option value={id}>{label}</option>{/each}
             </select>
         </label>
     </div>
-    <div class="row">
+    <div class="hv-row">
         <label>
             Výška: <b>{alt} m n. m.</b>
-            <input type="range" min={altMin} max={altMax} step="100" bind:value={alt} on:input={redrawSoon} />
+            <input type="range" min={altMin} max={CEILING} step="100" bind:value={alt} on:input={redrawSoon} />
         </label>
-        <label>
-            Klesání kluzáku: <b>{num(sink)} m/s</b>
-            <input type="range" min="0.4" max="3" step="0.1" bind:value={sink} on:input={redrawSoon} />
-        </label>
+        {#if tab === 'fly'}
+            <label>
+                Opadání kluzáku (0 m MSA): <b>{num(sink)} m/s</b>
+                <input type="range" min="0.4" max="3" step="0.1" bind:value={sink} on:input={redrawSoon} />
+            </label>
+        {/if}
     </div>
+    {#if tab === 'fly'}
+        <p class="hv-hint">
+            V {alt} m to je {num(sinkAt(sink, alt))} m/s. Zadaná hodnota je vstupem výpočtu, s klesající hustotou
+            vzduchu se opadání zvětšuje a plugin to zohledňuje.
+        </p>
+    {/if}
 
-    {#if busy}<p class="note" role="status">{busy}</p>{/if}
-    {#if error}<p class="note note--bad" role="alert">{error}</p>{/if}
+    <div class="hv-task" role="status">
+        {#if task}{taskText}{#if task.cancel}<button on:click={task.cancel}>Zrušit</button>{/if}{:else if notice}{notice}{/if}
+    </div>
+    {#if error}<p class="hv-note hv-note--bad" role="alert">{error}</p>{/if}
 
     {#if scene && diag}
-        <p class="when"><b>{timeLabel}</b> · {modelLabel}</p>
-        <div class="legend">
+        <p class="hv-when"><b>{fmt(sceneTs)}</b> · {modelLabel}{scene.n > N ? ' · jemná síť 350 m' : ''}</p>
+        <div class="hv-legend">
             {#if layer === 'w'}
-                <span>−{num(wMax)}</span><i style="background:{gradient(wLegend)}"></i><span>+{num(wMax)} m/s</span>
+                <span>−{num(wMax)}</span><i style="background:{wLegend}"></i><span>+{num(wMax)} m/s</span>
+            {:else if layer === 'shape'}
+                <span>údolí −{SHAPE_MAX}</span><i style="background:{shapeLegend}"></i><span>+{SHAPE_MAX} m hřbet</span>
             {:else if layer === 'rotor'}
-                <b style="background:#fbb315"></b> silné zpomalení větru
-                <b style="background:#dc3c3d"></b> možný rotor
+                <b style="background:{ROTOR}"></b> silné zpomalení větru
+                <b style="background:{ROTOR_STRONG};border:1px solid #fff"></b> možný rotor
+            {:else if layer === 'cloud'}
+                <b style="background:{CLOUD};opacity:.45"></b> možný
+                <b style="background:{CLOUD}"></b> pravděpodobný
+                <b style="background:#8a8a8a"></b> oblačnost i bez vlny
             {:else}
-                <span>{alt}</span><i style="background:{gradient(altColor)}"></i><span>{altTop} m</span>
-                <b class="hatch"></b> končí v mraku
+                <div class="hv-alt">
+                    <i style="background:{altLegend}"></i>
+                    <div><span>0</span><span>3,25</span><span>6,5</span><span>9,75</span><span>13 km</span></div>
+                </div>
             {/if}
         </div>
+        <p class="hv-hint">
+            {LAYER_HINT[layer]}
+            {#if hasBreak && (layer === 'w' || layer === 'shape')}Purpurově ohraničená místa: vlna se tu pravděpodobně láme.{/if}
+        </p>
+        {#if empty}<p class="hv-note" role="status">{empty}</p>{/if}
 
         <h3>Řez po větru</h3>
-        <div class="section" bind:clientWidth={width}>
-            <canvas bind:this={canvas} on:mousemove={hover} on:mouseleave={() => (tip = '')}></canvas>
-            <div class="tip">{tip || 'Najeďte myší na řez a uvidíte hodnoty.'}</div>
+        <div class="hv-section" bind:clientWidth={width}>
+            <canvas bind:this={canvas} on:mousemove={hover} on:click={hover} on:mouseleave={() => (tip = '')}></canvas>
+            <div class="hv-tip">{tip || (phone ? 'Klepněte do řezu a uvidíte hodnoty.' : 'Najeďte myší na řez a uvidíte hodnoty.')}</div>
         </div>
-        <p class="hint">
-            Červená stoupá, modrá klesá. Šrafovaně vlnový mrak. Pruh nad terénem: žlutá a červená = riziko
-            rotoru. Čáry jsou proudnice.
+        <label class="hv-check">
+            <input type="checkbox" bind:checked={trueRatio} on:change={redraw} /> Skutečný poměr stran
+        </label>
+        <p class="hv-hint">
+            {trueRatio ? 'Svislé a vodorovné měřítko je stejné.' : `Svislé měřítko je nataženo asi ${Math.round(stretch)}×, vlny jsou ve skutečnosti plošší.`}
+            Zelená stoupá, červená klesá{tab === 'waves' ? ` (stupnice ±${W_FIXED} m/s)` : ''}. Modře vlnový mrak, šedě oblačnost
+            i bez vlny, purpurově lámání vln. Oranžový a tmavý pruh u země je riziko rotoru. Čáry jsou proudnice.
         </p>
+
+        {#if tab === 'fly'}
+            <h3>Stoupání z bodu</h3>
+            <p class="hv-text">{climbText}</p>
+        {/if}
 
         <h3>Co to znamená</h3>
         <ul>
             <li>
                 Vítr ve výšce hřebenů ({Math.round(diag.ridge)} m): <b>{Math.round(diag.wind.speed * 3.6)} km/h</b>
-                od {Math.round(diag.wind.dir)}°{diag.wind.speed < 7 ? '. Na použitelnou vlnu spíš slabý.' : '.'}
+                od {side(diag.wind.dir)} ({Math.round(diag.wind.dir)}°){diag.wind.speed < 7 ? '. Na výraznou vlnu spíš slabý.' : '.'}
             </li>
-            <li>
-                Nejsilnější stoupání v oblasti: <b>{num(diag.maxW)} m/s</b> v {diag.maxAlt} m.
-            </li>
-            <li>
-                {diag.trapped
-                    ? 'Vítr a stabilita s výškou přejí zachyceným vlnám: čekejte řadu vln za hřebenem.'
-                    : 'Vlna se spíš šíří vzhůru: nejsilnější bude přímo nad hřebenem a těsně za ním.'}
-                Přirozená délka vlny je asi {Math.round(diag.lambda)} km.
-            </li>
+            <li>Nejsilnější stoupání v oblasti: <b>{num(diag.maxW)} m/s</b> v {diag.maxAlt} m.</li>
+            {#if diag.maxW >= 0.3}
+                <li>
+                    Převládající délka vlny je asi {Math.round(scene.lambda)} km{crest ? `, ve ${alt} m se hřbety zvedají až o ${crest} m` : ''}.
+                    {diag.trapped
+                        ? 'Vítr a stabilita s výškou přejí zachyceným vlnám, za hřebenem se mohou několikrát opakovat.'
+                        : 'Vlna se šíří hlavně vzhůru, nejsilnější je nad hřebenem a těsně za ním.'}
+                </li>
+            {/if}
+            {#each clouds as c}<li>{c}</li>{/each}
+            {#if diag.breakAlt === diag.breakAlt}
+                <li class="hv-warn">
+                    Asi od {Math.round(diag.breakAlt / 100) * 100} m se vlna místy pravděpodobně láme. Tam bývá silná turbulence a výš je
+                    vlna zeslabená.
+                </li>
+            {/if}
             {#if diag.nonlin > 1}
-                <li class="warn">
-                    ⚠ Proudění je silně nelineární (NH/U = {num(diag.nonlin)}). Vlny se mohou lámat a vzduch hory
-                    obtékat. Spočtené rychlosti berte jako horní odhad.
+                <li class="hv-warn">
+                    Vzduch může hory zčásti obtékat (NH/U = {num(diag.nonlin)}). Výpočet je tu méně spolehlivý.
                 </li>
             {/if}
             {#if diag.rotorShare > 0.002}
-                <li class="warn">⚠ Pod vlnou vychází obrácené proudění u země. Počítejte s rotory a silnou turbulencí.</li>
+                <li class="hv-warn">Za hřebeny vychází u země zpomalené až obrácené proudění, tedy možné rotory s turbulencí.</li>
             {/if}
-            {#if scene.prof.topData < 7000}
-                <li class="warn">
-                    ⚠ Model dodal data jen do {Math.round(scene.prof.topData)} m. Výš jde o odhad, zkuste ECMWF.
-                </li>
+            {#if scene.prof.topData < CEILING}
+                <li>Model dodal data do {Math.round(scene.prof.topData / 100) * 100} m, výš jde jen o odhad.</li>
             {/if}
         </ul>
 
+        {#if trust}
+            <h3>{trust.combo ? 'Jistota' : 'Shoda sondáží'}: {trust.level}</h3>
+            <ul>{#each trust.lines as l}<li>{l}</li>{/each}</ul>
+            <p class="hv-hint">Říká jen, jak se shodují vstupní data. Není to ověřená přesnost.</p>
+        {/if}
+
         <h3>Vývoj v čase</h3>
         {#if series.length}
-            <div class="bars">
+            <div class="hv-bars">
                 {#each series as s}
                     <button
-                        class:now={s.i === ti}
+                        class:hv-now={s.ts === sceneTs}
                         title="{fmt(s.ts)}: {num(s.w)} m/s"
                         aria-label="{fmt(s.ts)}: {num(s.w)} m/s"
                         on:click={() => pickTime(s.i)}
@@ -108,12 +156,24 @@
                     </button>
                 {/each}
             </div>
-            <div class="axis"><span>{fmt(series[0].ts)}</span><span>{fmt(series[series.length - 1].ts)}</span></div>
-            <p class="hint">
-                Silné stoupání mezi 2 a 6 km nad okolím, nejvyšší sloupec {num(seriesTop)} m/s. Klik přepne čas.
+            <div class="hv-axis"><span>{fmt(series[0].ts)}</span><span>{fmt(series[series.length - 1].ts)}</span></div>
+            <p class="hv-hint">
+                Silné stoupání mezi 2 a 6 km nad okolím {hourly ? 'po hodinách' : 'po 3 hodinách'}, nejvyšší sloupec
+                {num(seriesTop)} m/s. Klik přepne čas.
             </p>
         {:else}
-            <p class="hint">Počítám časovou řadu…</p>
+            <p class="hv-hint">Zatím nespočítáno.</p>
+        {/if}
+
+        <h3>Porovnání s ICON-D2</h3>
+        {#if d2}
+            <canvas bind:this={canvas2}></canvas>
+            <p class="hv-text">{d2.text}</p>
+            <p class="hv-hint">Stejný řez, barvy i čas. Data: DWD přes Open-Meteo.com, CC BY 4.0. Vlny kratší než asi 10 km ICON-D2 nezachytí.</p>
+        {:else}
+            <p class="hv-hint">Svislý pohyb vzduchu v řezu z nezávislého modelu. Poloha řezu se odešle službě Open-Meteo.</p>
+            {#if d2Error}<p class="hv-note">{d2Error}</p>{/if}
+            <button class="button" on:click={compareD2} disabled={!!task}>Porovnat s ICON-D2</button>
         {/if}
 
         <details>
@@ -131,17 +191,31 @@
             </table>
         </details>
 
-        <div class="row buttons">
-            <button class="button" on:click={recenter}>Spočítat oblast kolem bodu</button>
-            <button class="button" on:click={exportKml}>Stáhnout KML pro Google Earth</button>
-        </div>
+        {#if askFine}
+            <div class="hv-note">
+                {#if phone}
+                    Jemný výpočet je náročný na paměť. Na starším telefonu se stránka může sama znovu načíst.
+                {/if}
+                Může trvat až {fineSeconds} s. Zpřesní terén, ne vstupní data o počasí.
+                <div class="hv-row hv-buttons">
+                    <button class="button" on:click={runFine}>Spustit</button>
+                    <button class="button" on:click={() => (askFine = false)}>Zrušit</button>
+                </div>
+            </div>
+        {:else}
+            <div class="hv-row hv-buttons">
+                <button class="button" on:click={recenter}>Spočítat oblast kolem bodu</button>
+                {#if scene.n === N}<button class="button" on:click={() => (askFine = true)} disabled={!!task}>Spočítat jemně</button>{/if}
+                <button class="button" on:click={exportKml}>Stáhnout KML pro Google Earth</button>
+            </div>
+        {/if}
     {/if}
 
-    <p class="hint foot">
-        Zjednodušený lineární výpočet z jedné sondáže na návětrné straně. Nezahrnuje termiku, srážky ani denní
-        brízy. Není to letecká předpověď: před letem ověřte oficiální meteorologické informace.
-        Terén: Terrain Tiles (Mapzen, AWS Open Data).
+    <p class="hv-disclaimer">
+        Tento nástroj nesmí být použit jako podklad k vyhodnocení bezpečnosti jakéhokoli letu. Data i způsob výpočtu
+        mohou obsahovat principiální chyby.
     </p>
+    {/if}
 </section>
 
 <script lang="ts">
@@ -151,17 +225,23 @@
     import { singleclick } from '@windy/singleclick';
     import store from '@windy/store';
 
-    import { onDestroy, onMount, tick } from 'svelte';
+    import { onDestroy, onMount } from 'svelte';
 
     import config from './pluginConfig';
+    import Help from './Help.svelte';
     import {
-        bilinear, buildScene, ceilingMap, climbMap, crossSection, diagnose, inner, OUT_LEVELS, wMap,
-        type Diagnostics, type Scene, type Section,
+        bilinear, breakAt, breakMap, buildScene, CEILING, ceilingMap, climbFrom, climbMap, cloudLayers, cloudMap,
+        correlation, crossSection, diagnose, inner, localProfile, outLevels, shapeMap, soundingWeights, strength, wMap,
+        type ClimbPath, type Diagnostics, type Scene, type Section,
     } from './analysis';
     import { buildKml } from './kml';
-    import { buildProfile, parseSounding, sample, windAt } from './profile';
-    import { altColor, drawMap, drawSection, gradient, wLegend, type MapLayer, type SectionView } from './render';
-    import { solveWaves } from './solver';
+    import { d2At, fetchIconD2 } from './openmeteo';
+    import { buildProfile, DZ, parseSounding, sample, sinkAt, windAt, type Profile } from './profile';
+    import {
+        altLegend, CLOUD, drawMap, drawSection, ROTOR, ROTOR_STRONG, shapeLegend, wLegend,
+        type MapLayer, type SectionView,
+    } from './render';
+    import { solveWaves, type SolveStats, type WaveField } from './solver';
     import { fromCell, halve, loadTerrain, makeGrid, referenceHeight, taper, toCell, type Grid } from './terrain';
 
     import type { LatLon } from '@windy/interfaces';
@@ -169,9 +249,16 @@
     const { name, title } = config;
     const N = 256;
     const DX = 700;
-    const UPWIND_KM = 50;
+    /** sondáže se berou proti větru, aby popisovaly přitékající vzduch */
+    const UPWIND = 25000;
+    const SPREAD = 42000;
+    const W_FIXED = 3;
+    const SHAPE_MAX = 500;
+    const CHECK_LEVELS = [10, 15, 20, 25, 30];
 
+    const TABS = [['waves', 'Vlny'], ['fly', 'Létání'], ['help', 'Nápověda']] as const;
     const MODELS = [
+        ['combo', 'Kombinace: ECMWF + ALADIN + ICON-D2 (pomalejší)'],
         ['ecmwf', 'ECMWF (svět)'],
         ['czeAladin', 'ALADIN (Česko)'],
         ['iconD2', 'ICON-D2 (střední Evropa)'],
@@ -180,203 +267,594 @@
         ['icon', 'ICON (svět)'],
         ['gfs', 'GFS (svět)'],
     ] as const;
-    const LAYERS = [
-        ['w', 'Stoupání a klesání'],
-        ['climb', 'Kam vynese stoupání odsud'],
-        ['ceiling', 'Strop vlny'],
-        ['rotor', 'Riziko rotoru'],
+    const WAVE_LAYERS = [
+        ['shape', 'Tvar vlny'], ['w', 'Stoupání a klesání'], ['cloud', 'Vlnové mraky'], ['break', 'Lámání vln'], ['rotor', 'Rotor'],
     ] as const;
+    const FLY_LAYERS = [
+        ['w', 'Stoupání a klesání'], ['climb', 'Kam vynese stoupání odsud'], ['ceiling', 'Strop vlny'],
+        ['break', 'Lámání vln'], ['rotor', 'Riziko rotoru'],
+    ] as const;
+    type Tab = (typeof TABS)[number][0];
+    type LayerId = (typeof WAVE_LAYERS)[number][0] | (typeof FLY_LAYERS)[number][0];
+    const LAYER_HINT: Record<LayerId, string> = {
+        shape: 'O kolik je vzduch ve zvolené výšce zvednutý nebo stlačený proti průměru oblasti.',
+        w: 'Svislá rychlost vzduchu ve zvolené výšce.',
+        cloud: 'Kde vlna zvedá vzduch k nasycení, v kterékoli výšce.',
+        break: 'Barva je nejnižší výška, kde se vlna pravděpodobně láme.',
+        rotor: 'Zpomalené až obrácené proudění u země za hřebeny.',
+        climb: 'Barva je nadmořská výška, kam vlna vynese ze zvolené výšky. Bíle ohraničeno: cestou možný mrak.',
+        ceiling: 'Barva je nejvyšší výška s dostatečným stoupáním. Bíle ohraničeno: možný mrak.',
+    };
 
     type Model = (typeof MODELS)[number][0];
+    type RealModel = Exclude<Model, 'combo'>;
     type Data = Record<string, (number | null)[]> & { ts: number[] };
+    class Cancelled extends Error {}
 
-    let model: Model = 'ecmwf';
-    let layer: (typeof LAYERS)[number][0] = 'w';
+    let tab: Tab = 'waves';
+    let model: Model = 'combo';
+    let layer: LayerId = 'shape';
+    let lastLayer: Record<'waves' | 'fly', LayerId> = { waves: 'shape', fly: 'w' };
     let alt = 3000;
     let sink = 0.8;
     let altMin = 500;
-    let altMax = 10000;
-    let busy = '';
     let error = '';
+    let notice = '';
     let loc: LatLon | null = null;
+    let pointLL: LatLon | null = null;
     let point: [number, number] = [N / 2, N / 2];
-    let grid: Grid | null = null;
+    /** základní síť; jemná se počítá jen na vyžádání */
+    let baseGrid: Grid | null = null;
     let elev: Float32Array | null = null;
     let elevKey = '';
     let ref = 0;
-    let data: Data | null = null;
+    let soundings: { data: Data; off: [number, number] }[] = [];
+    let checks: { label: string; data: Data | null }[] = [];
     let ti = 0;
+    let hourly = false;
     let scene: Scene | null = null;
+    let sceneGrid: Grid | null = null;
+    let sceneTs = 0;
     let diag: Diagnostics | null = null;
     let section: Section | null = null;
+    let sectionDir = 270;
     let view: SectionView | null = null;
     let canvas: HTMLCanvasElement;
+    let canvas2: HTMLCanvasElement;
     let width = 0;
+    let trueRatio = false;
+    let stretch = 1;
     let tip = '';
+    let empty = '';
+    let hasBreak = false;
+    let crest = 0;
+    let clouds: string[] = [];
+    let climbPath: ClimbPath | null = null;
+    let climbText = '';
+    let trust: { combo: boolean; level: string; lines: string[] } | null = null;
     let modelLabel = '';
     let series: { i: number; ts: number; w: number }[] = [];
     let table: { z: number; speed: number; dir: number; w: number; n: number; spread: number }[] = [];
     let wMax = 3;
+    let d2: { section: Section; text: string } | null = null;
+    let d2Error = '';
+    let askFine = false;
+    const phone = window.innerWidth < 800 || (window.innerWidth < 1100 && !!window.matchMedia?.('(pointer: coarse)').matches);
+
     let job = 0;
     let solveJob = 0;
+    let seriesJob = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let drawTimer: ReturnType<typeof setTimeout> | undefined;
-
     let overlay: L.ImageOverlay | null = null;
     let line: L.Polyline | null = null;
 
     const num = (x: number) => x.toFixed(1).replace('.', ',').replace('-', '−');
     const fmt = (ts: number) =>
         new Date(ts).toLocaleString('cs-CZ', { weekday: 'short', day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' });
-    const pause = () => new Promise(r => setTimeout(r, 30));
+    const side = (d: number) =>
+        ['severu', 'severovýchodu', 'východu', 'jihovýchodu', 'jihu', 'jihozápadu', 'západu', 'severozápadu'][Math.round(d / 45) % 8];
+    const round100 = (z: number) => Math.round(z / 100) * 100;
 
+    // ---------- paměť voleb a rychlosti zařízení ----------
+    const recall = (k: string) => {
+        try {
+            return localStorage.getItem(`horske-vlny-${k}`);
+        } catch {
+            return null;
+        }
+    };
+    const remember = (k: string, v: string) => {
+        try {
+            localStorage.setItem(`horske-vlny-${k}`, v);
+        } catch {
+            // bez úložiště se jen nic nezapamatuje
+        }
+    };
+    /** doba jednoho běžného výpočtu na tomto zařízení [ms] */
+    let unit = Number(recall('unit')) || (phone ? 4000 : 1300);
+
+    // ---------- odpočet ----------
+    interface Task {
+        label: string;
+        t0: number;
+        /** odhad celkové doby [ms], 0 = nelze odhadnout */
+        est: number;
+        done: number;
+        /** naposledy ukázaný zbytek [s]; odpočet se nevrací nahoru */
+        shown: number;
+        cancel?: () => void;
+    }
+    let task: Task | null = null;
+    let now = 0;
+    const clock = setInterval(() => task && (now = performance.now()), 250);
+    $: taskText = describe(task, now);
+
+    function describe(t: Task | null, at: number): string {
+        if (!t) {
+            return '';
+        }
+        if (t.est < 3000) {
+            return `${t.label}…`;
+        }
+        const run = Math.max(0, at - t.t0);
+        if (run < 1500) {
+            return `${t.label}, může trvat až ${Math.ceil(t.est / 1000)} s`;
+        }
+        // jakmile je hotová znatelná část, odhad se řídí skutečným postupem
+        const real = t.done > 0.12 ? (run / t.done) * 1.1 : t.est;
+        const left = Math.min(t.shown, Math.ceil((real - run) / 1000));
+        t.shown = left;
+        return left > 0 ? `${t.label}… zbývá ${left} s` : `${t.label}… ještě chvíli`;
+    }
+    function begin(label: string, est = 0, cancel?: () => void): Task {
+        const t = { label, t0: performance.now(), est: est * 1.4, done: 0, shown: Infinity, cancel };
+        now = t.t0;
+        task = t;
+        return t;
+    }
+    const finish = (t: Task) => {
+        if (task === t) {
+            task = null;
+        }
+    };
+
+    /** Pravidelně pouští prohlížeč ke slovu, aby šla ovládat mapa a běžel odpočet. */
+    function pacer(t: Task, alive: () => boolean, from: number, to: number) {
+        let last = performance.now();
+        return async (p: number) => {
+            const at = performance.now();
+            if (at - last < 25) {
+                return;
+            }
+            t.done = from + (to - from) * p;
+            await new Promise(r => setTimeout(r, 0));
+            last = performance.now();
+            if (!alive()) {
+                throw new Cancelled();
+            }
+        };
+    }
+
+    // ---------- odvozené hodnoty ----------
+    $: layers = tab === 'fly' ? FLY_LAYERS : WAVE_LAYERS;
     $: seriesTop = Math.max(0, ...series.map(s => s.w));
     $: seriesMax = Math.max(1, seriesTop);
-    $: timeLabel = data ? fmt(data.ts[ti]) : '';
-    $: altTop = Math.max(alt + 1000, altMax);
+    /** základ + pět sondáží na čtyřnásobné síti, s rezervou */
+    $: fineSeconds = Math.ceil((unit * 4.6 * (soundings.length + 0.6) * 1.4) / 1000);
     $: if (canvas && section && width) {
         paintSection();
+    }
+    $: if (canvas2 && d2 && width) {
+        paintD2();
+    }
+
+    function setTab(t: Tab) {
+        if (tab !== 'help') {
+            lastLayer[tab] = layer;
+        }
+        tab = t;
+        remember('tab', t === 'help' ? recall('tab') ?? 'waves' : t);
+        if (t !== 'help') {
+            layer = lastLayer[t];
+            redraw();
+        }
     }
 
     const nearest = (ts: number[], t: number) =>
         ts.reduce((best, x, i) => (Math.abs(x - t) < Math.abs(ts[best] - t) ? i : best), 0);
 
-    const fetchSounding = async (lat: number, lon: number): Promise<Data> => {
-        const res = await getPointForecastData(model, { lat, lon, step: 3 }, { header: true, sounding: true });
-        const s = res.data?.sounding as unknown as Data | undefined;
-        if (!s?.ts?.length || parseSounding(s, 0).length < 4) {
-            throw new Error('Tento model tu nedodává výšková data. Zkuste ECMWF nebo jiné místo.');
+    async function fetchSounding(m: RealModel, p: LatLon): Promise<Data> {
+        for (const step of [1, 3] as const) {
+            try {
+                const res = await getPointForecastData(m, { lat: p.lat, lon: p.lon, step }, { header: true, sounding: true });
+                const s = res.data?.sounding as unknown as Data | undefined;
+                if (s?.ts?.length && parseSounding(s, 0).length >= 4) {
+                    return s;
+                }
+            } catch {
+                // hodinový krok nemusí být dostupný, zkusíme tříhodinový
+            }
         }
-        return s;
-    };
+        throw new Error('Tento model tu nedodává výšková data. Zkuste ECMWF nebo jiné místo.');
+    }
 
-    const upwind = (g: Grid, dir: number): LatLon => {
-        const a = (dir * Math.PI) / 180;
-        const c = (UPWIND_KM * 1000) / g.dx;
-        return fromCell(g, N / 2 + Math.sin(a) * c, N / 2 - Math.cos(a) * c);
+    const profileAt = (d: Data, ts: number): Profile | null => {
+        const i = nearest(d.ts, ts);
+        if (Math.abs(d.ts[i] - ts) > 1.6 * 3.6e6) {
+            return null;
+        }
+        try {
+            return buildProfile(parseSounding(d, i), ref);
+        } catch {
+            return null;
+        }
     };
 
     async function load(lat: number, lon: number) {
         const id = ++job;
         solveJob++;
+        seriesJob++;
         error = '';
-        busy = 'Stahuji terén a sondáž…';
+        notice = '';
+        askFine = false;
         loc = { lat, lon };
+        const t = begin('Stahuji data');
         try {
             const g = makeGrid(lat, lon, N, DX);
             const key = `${lat.toFixed(4)}/${lon.toFixed(4)}`;
+            const main: RealModel = model === 'combo' ? 'ecmwf' : model;
             const [e, center] = await Promise.all([
                 key === elevKey && elev ? Promise.resolve(elev) : loadTerrain(g),
-                fetchSounding(lat, lon),
+                fetchSounding(main, { lat, lon }),
             ]);
             if (id !== job) {
                 return;
             }
             const r = referenceHeight(e);
             const i = nearest(center.ts, store.get('timestamp'));
-            const dir = windAt(buildProfile(parseSounding(center, i), r), r + 1500).dir;
-            const up = upwind(g, dir);
-            // Profil má popisovat vzduch, který na hory teprve přitéká.
-            const d = await fetchSounding(up.lat, up.lon).catch(() => center);
+            const a = (windAt(buildProfile(parseSounding(center, i), r), r + 1500).dir * Math.PI) / 180;
+            const at = ([x, y]: [number, number]) =>
+                fromCell(g, N / 2 + (x + Math.sin(a) * UPWIND) / DX, N / 2 + (y - Math.cos(a) * UPWIND) / DX);
+            const offs: [number, number][] = [[0, 0], [SPREAD, 0], [-SPREAD, 0], [0, SPREAD], [0, -SPREAD]];
+            const others: [RealModel, string][] = model === 'combo' ? [['czeAladin', 'ALADIN'], ['iconD2', 'ICON-D2']] : [];
+            const [five, extra] = await Promise.all([
+                Promise.all(offs.map(o => fetchSounding(main, at(o)).catch(() => null))),
+                Promise.all(others.map(([m]) => fetchSounding(m, at([0, 0])).catch(() => null))),
+            ]);
             if (id !== job) {
                 return;
             }
             const moved = key !== elevKey;
-            grid = g;
+            baseGrid = g;
             elev = e;
             elevKey = key;
             ref = r;
-            data = d;
-            ti = nearest(d.ts, store.get('timestamp'));
-            modelLabel = MODELS.find(m => m[0] === model)?.[1] ?? model;
+            soundings = five.flatMap((d, k) => (d && d.ts[0] === center.ts[0] && d.ts.length === center.ts.length ? [{ data: d, off: offs[k] }] : []));
+            if (!soundings.length) {
+                soundings = [{ data: center, off: [0, 0] }];
+            }
+            checks = others.map(([, label], k) => ({ label, data: extra[k] }));
+            const ts = soundings[0].data.ts;
+            hourly = ts.length > 1 && ts[1] - ts[0] < 5.4e6;
+            ti = nearest(ts, store.get('timestamp'));
+            modelLabel = MODELS.find(m => m[0] === model)?.[1].replace(' (pomalejší)', '') ?? model;
             altMin = Math.ceil(r / 100) * 100;
-            altMax = altMin + 9500;
             if (moved) {
-                point = [N / 2, N / 2];
+                pointLL = { lat, lon };
+                scene = null;
             }
-            await compute();
-            if (id !== job) {
-                return;
-            }
-            if (moved && diag) {
-                alt = Math.round((diag.ridge + 1000) / 100) * 100;
-                redraw();
-            }
+            finish(t);
+            await compute(moved);
             if (id === job) {
-                await computeSeries(id);
+                await computeSeries();
             }
         } catch (err) {
-            if (id === job) {
+            finish(t);
+            if (id === job && !(err instanceof Cancelled)) {
                 clearMap();
                 scene = null;
                 series = [];
-                busy = '';
+                trust = null;
                 error = err instanceof Error ? err.message : 'Data se nepodařilo načíst. Zkuste to znovu.';
             }
         }
     }
 
-    async function compute() {
-        const id = ++solveJob;
-        if (!elev || !data) {
-            return;
+    function show(s: Scene, g: Grid, ts: number, first: boolean) {
+        scene = s;
+        sceneGrid = g;
+        sceneTs = ts;
+        diag = diagnose(s);
+        point = pointLL ? toCell(g, pointLL.lat, pointLL.lon) : [g.n / 2, g.n / 2];
+        if (first) {
+            alt = Math.min(CEILING, round100(diag.ridge + 1000));
         }
-        busy = 'Počítám vlny…';
-        await pause();
-        if (id !== solveJob) {
-            return;
-        }
-        try {
-            const prof = buildProfile(parseSounding(data, ti), ref);
-            const field = solveWaves(taper(elev, N, ref), N, DX, prof, OUT_LEVELS);
-            scene = buildScene(elev, N, prof, field, windAt(prof, ref + 1000).dir);
-            diag = diagnose(scene);
-            error = '';
-        } catch (err) {
-            scene = null;
-            clearMap();
-            error = err instanceof Error ? err.message : 'Výpočet selhal.';
-        }
-        busy = '';
+        d2 = null;
+        d2Error = '';
         redraw();
-        await tick();
     }
 
-    async function computeSeries(id: number) {
-        series = [];
-        if (!elev || !data) {
+    /** Vlny ze všech sondáží; stats říkají, jak se sondáže shodují. */
+    async function solveAll(h: Float32Array, n: number, dx: number, profs: Profile[], offs: [number, number][], levels: number[],
+        t: Task, alive: () => boolean, from: number, to: number) {
+        const weights = profs.length > 1 ? soundingWeights(n, dx, offs) : [new Float32Array(0)];
+        const stats: SolveStats[] = [];
+        let field: (WaveField & SolveStats) | undefined;
+        const step = ((to - from) * 0.9) / profs.length;
+        for (let p = 0; p < profs.length; p++) {
+            field = await solveWaves(h, n, dx, profs[p], levels, {
+                weight: profs.length > 1 ? weights[p] : undefined,
+                into: field,
+                tick: pacer(t, alive, from + p * step, from + (p + 1) * step),
+            });
+            stats.push({ rms: field.rms, lambda: field.lambda });
+        }
+        return { field: field as WaveField, weights, stats, tick: pacer(t, alive, from + (to - from) * 0.9, to) };
+    }
+
+    async function compute(first = false) {
+        const id = ++solveJob;
+        const alive = () => id === solveJob;
+        if (!elev || !baseGrid || !soundings.length) {
             return;
         }
-        const d = data;
-        const half = N / 2;
-        const h = halve(taper(elev, N, ref), N);
-        const from = nearest(d.ts, Date.now());
-        const out: typeof series = [];
-        const [a, b] = inner(half, 0.25);
-        for (let i = from; i < Math.min(d.ts.length, from + 25); i++) {
-            await pause();
-            if (id !== job) {
-                return;
+        const ts = soundings[0].data.ts[ti];
+        const used = soundings.map(s => ({ prof: profileAt(s.data, ts), off: s.off })).filter(s => s.prof) as { prof: Profile; off: [number, number] }[];
+        const e = elev;
+        const g = baseGrid;
+        const extra = used.length > 1 ? used.length + 0.4 : 0;
+        const total = 1.4 + extra + checks.length * 0.3;
+        const t = begin('Počítám vlny', unit * total, () => {
+            solveJob++;
+            task = null;
+            notice = scene ? 'Výpočet zrušen, na mapě zůstává poslední hotový výsledek.' : 'Výpočet zrušen.';
+        });
+        notice = '';
+        try {
+            if (!used.length) {
+                throw new Error('Pro tento čas model nedodal výšková data. Vyberte jiný čas nebo model.');
             }
-            try {
-                const f = solveWaves(h, half, DX * 2, buildProfile(parseSounding(d, i), ref), [10, 15, 20, 25, 30], false);
-                let best = 0;
-                for (const w of f.w) {
-                    const v: number[] = [];
-                    for (let j = a; j < b; j++) {
-                        for (let q = a; q < b; q++) {
-                            v.push(w[j * half + q]);
-                        }
-                    }
-                    v.sort((x, y) => x - y);
-                    best = Math.max(best, v[Math.floor(v.length * 0.99)]);
+            const h = taper(e, N, ref);
+            const levels = outLevels(ref, DZ);
+            const t1 = performance.now();
+            const a = await solveAll(h, N, DX, [used[0].prof], [[0, 0]], levels, t, alive, 0, 1.2 / total);
+            const took = performance.now() - t1;
+            unit = took;
+            remember('unit', String(Math.round(took)));
+            show(await buildScene(e, [used[0].prof], a.weights, a.field, a.stats[0].lambda, a.tick), g, ts, first);
+            let stats = a.stats;
+            if (used.length > 1) {
+                const profs = used.map(u => u.prof);
+                const b = await solveAll(h, N, DX, profs, used.map(u => u.off), levels, t, alive, 1.4 / total, (1.4 + extra) / total);
+                stats = b.stats;
+                const s = await buildScene(e, profs, b.weights, b.field, b.stats[0].lambda, b.tick);
+                if (!alive()) {
+                    return;
                 }
-                out.push({ i, ts: d.ts[i], w: best });
-            } catch {
-                // termín bez úplných dat vynecháme
+                show(s, g, ts, false);
+            }
+            await assess(h, used[0].prof, stats, ts, pacer(t, alive, (1.4 + extra) / total, 1));
+            error = '';
+        } catch (err) {
+            if (!(err instanceof Cancelled) && alive()) {
+                scene = null;
+                trust = null;
+                clearMap();
+                error = err instanceof RangeError ? 'Prohlížeči došla paměť. Zavřete jiné karty a zkuste to znovu.'
+                    : err instanceof Error ? err.message : 'Výpočet selhal.';
             }
         }
-        series = out;
+        finish(t);
+    }
+
+    /** Shoda sondáží a modelů. Kontrolní modely se počítají na hrubší síti, porovnává se stejné se stejným. */
+    async function assess(h: Float32Array, base: Profile, stats: SolveStats[], ts: number, tick: (p: number) => Promise<void>) {
+        const lines: string[] = [];
+        const r = stats.map(s => s.rms);
+        const spread = Math.max(...r) / Math.max(0.05, Math.min(...r));
+        const calm = Math.max(...r) < 0.1;
+        if (stats.length > 1) {
+            lines.push(calm ? `Všech ${stats.length} sondáží ukazuje jen nepatrnou vlnu.`
+                : spread < 1.6 ? `Síla vlny z ${stats.length} sondáží v oblasti je podobná.`
+                    : `Síla vlny se mezi ${stats.length} sondážemi v oblasti liší až ${num(spread)}×.`);
+        } else {
+            lines.push('K dispozici je jen jedna sondáž, shodu nelze posoudit.');
+        }
+        let agree = 0;
+        let count = 0;
+        if (checks.length) {
+            const m = N / 2;
+            const hh = halve(h, N);
+            const run = (p: Profile) => solveWaves(hh, m, DX * 2, p, CHECK_LEVELS, { withRotor: false, withEta: false, tick });
+            const pick = (w: Float32Array[]) => {
+                const [a, b] = inner(m, 0.2);
+                const v: number[] = [];
+                for (const f of w.slice(0, 3)) {
+                    for (let j = a; j < b; j += 2) {
+                        for (let i = a; i < b; i++) {
+                            v.push(f[j * m + i]);
+                        }
+                    }
+                }
+                return v;
+            };
+            const main = await run(base);
+            const s0 = strength(main.w, m);
+            const v0 = pick(main.w);
+            for (const c of checks) {
+                const p = c.data && profileAt(c.data, ts);
+                if (!p) {
+                    lines.push(`${c.label}: pro toto místo nebo čas nemá data.`);
+                    continue;
+                }
+                count++;
+                const f = await run(p);
+                const s1 = strength(f.w, m);
+                const same = correlation(v0, pick(f.w));
+                const weak = s0 < 0.4 && s1 < 0.4;
+                const strong = s1 / Math.max(0.05, s0);
+                const ok = weak || (strong > 0.5 && strong < 2 && same > 0.3);
+                agree += ok ? 1 : 0;
+                lines.push(weak ? `${c.label}: také téměř bez vlny.`
+                    : `${c.label}: ${num(s1)} m/s, ECMWF ${num(s0)} m/s, vlny ${same > 0.6 ? 'na stejných místech' : same > 0.3 ? 'zhruba na stejných místech' : 'na jiných místech'}.`);
+            }
+        }
+        const even = stats.length > 1 && (calm || spread < 1.8);
+        const combo = checks.length > 0;
+        trust = {
+            combo,
+            level: combo
+                ? count === 0 ? 'nelze posoudit, jen ECMWF' : agree === count && even ? 'vyšší' : agree === 0 || spread > 3 ? 'nízká' : 'střední'
+                : stats.length < 2 ? 'nelze posoudit' : even ? 'dobrá' : spread > 3 ? 'slabá' : 'střední',
+            lines,
+        };
+    }
+
+    async function runFine() {
+        askFine = false;
+        if (!baseGrid || !soundings.length) {
+            return;
+        }
+        const id = ++solveJob;
+        seriesJob++;
+        const alive = () => id === solveJob;
+        const ts = soundings[0].data.ts[ti];
+        const used = soundings.map(s => ({ prof: profileAt(s.data, ts), off: s.off })).filter(s => s.prof) as { prof: Profile; off: [number, number] }[];
+        const n = N * 2;
+        const dx = DX / 2;
+        notice = '';
+        const t = begin('Počítám jemně', unit * 4.6 * (used.length + 0.6), () => {
+            solveJob++;
+            task = null;
+            notice = 'Jemný výpočet zrušen, zůstává běžný výsledek.';
+        });
+        try {
+            const g = makeGrid(baseGrid.lat, baseGrid.lon, n, dx);
+            const e = await loadTerrain(g);
+            if (!alive()) {
+                return;
+            }
+            // na telefonu ukládáme každou druhou hladinu, paměti stačí polovina
+            const levels = outLevels(ref, DZ, phone ? 2 : 1);
+            const r = await solveAll(taper(e, n, ref), n, dx, used.map(u => u.prof), used.map(u => u.off), levels, t, alive, 0, 1);
+            const s = await buildScene(e, used.map(u => u.prof), r.weights, r.field, r.stats[0].lambda, r.tick);
+            if (alive()) {
+                show(s, g, ts, false);
+            }
+        } catch (err) {
+            if (!(err instanceof Cancelled) && alive()) {
+                notice = err instanceof RangeError ? 'Na jemný výpočet nestačí paměť, zůstává běžný výsledek.' : 'Jemný výpočet se nepodařil, zůstává běžný výsledek.';
+            }
+        }
+        finish(t);
+        if (alive() && !series.length) {
+            computeSeries();
+        }
+    }
+
+    async function computeSeries() {
+        const id = ++seriesJob;
+        series = [];
+        if (!elev || !soundings.length) {
+            return;
+        }
+        const alive = () => id === seriesJob;
+        const d = soundings[0].data;
+        const m = N / 2;
+        const h = halve(taper(elev, N, ref), N);
+        const from = nearest(d.ts, Date.now());
+        const idx = d.ts.map((_, i) => i).filter(i => i >= from && d.ts[i] <= d.ts[from] + 72 * 3.6e6);
+        while (task) {
+            await new Promise(r => setTimeout(r, 200));
+            if (!alive()) {
+                return;
+            }
+        }
+        const t = begin('Počítám vývoj v čase', unit * 0.2 * idx.length, () => {
+            seriesJob++;
+            task = null;
+            notice = 'Výpočet vývoje v čase zrušen.';
+        });
+        const out: typeof series = [];
+        try {
+            for (let c = 0; c < idx.length; c++) {
+                const p = profileAt(d, d.ts[idx[c]]);
+                const tick = pacer(t, alive, c / idx.length, (c + 1) / idx.length);
+                if (!p) {
+                    continue;
+                }
+                const f = await solveWaves(h, m, DX * 2, p, CHECK_LEVELS, { withRotor: false, withEta: false, tick });
+                if (!alive()) {
+                    return;
+                }
+                out.push({ i: idx[c], ts: d.ts[idx[c]], w: strength(f.w, m) });
+                if (c % 6 === 5) {
+                    series = out.slice();
+                }
+            }
+            series = out;
+        } catch (err) {
+            if (!(err instanceof Cancelled)) {
+                notice = 'Vývoj v čase se nepodařilo spočítat.';
+            }
+        }
+        finish(t);
+    }
+
+    async function compareD2() {
+        if (!scene || !sceneGrid) {
+            return;
+        }
+        const s = scene;
+        const g = sceneGrid;
+        const ts = sceneTs;
+        const sec = crossSection(s, point[0], point[1], sectionDir);
+        d2Error = '';
+        const t = begin('Stahuji data ICON-D2');
+        try {
+            const every = 4;
+            const ids = sec.cells.map((_, i) => i).filter(i => i % every === 0);
+            const cols = await fetchIconD2(ids.map(i => fromCell(g, sec.cells[i][0], sec.cells[i][1])), ts);
+            if (scene !== s) {
+                finish(t);
+                return;
+            }
+            const w = sec.dist.map((_, i) => {
+                const c = Math.min(ids.length - 1, Math.floor(i / every));
+                const n1 = Math.min(ids.length - 1, c + 1);
+                const f = (i % every) / every;
+                return sec.z.map(z => d2At(cols[c], z) * (1 - f) + d2At(cols[n1], z) * f);
+            });
+            // náš výpočet zprůměrujeme přes 4 km, aby šlo o srovnatelně hrubý obraz
+            const a: number[] = [];
+            const b: number[] = [];
+            ids.forEach(i => sec.z.forEach((z, k) => {
+                if (z < sec.elev[i] + 500 || z > 9000 || w[i][k] !== w[i][k]) {
+                    return;
+                }
+                let m = 0;
+                let c = 0;
+                for (let q = Math.max(0, i - 4); q <= Math.min(sec.dist.length - 1, i + 4); q++) {
+                    m += sec.w[q][k];
+                    c++;
+                }
+                a.push(m / c);
+                b.push(w[i][k]);
+            }));
+            const top = (v: number[]) => v.slice().sort((p, q) => p - q)[Math.floor(v.length * 0.98)] ?? 0;
+            const same = correlation(a, b);
+            const [ours, theirs] = [top(a), top(b)];
+            const text = theirs < 0.25 && ours < 0.25
+                ? 'Ani jeden z výpočtů v řezu výraznou vlnu neukazuje.'
+                : theirs < 0.25
+                    ? `ICON-D2 tu výraznou vlnu neukazuje, náš výpočet ano (až ${num(ours)} m/s po zhlazení). Krátkou vlnu ICON-D2 zachytit nemusí, takže to samo o sobě není neshoda.`
+                    : `Silné stoupání: ICON-D2 ${num(theirs)} m/s, náš výpočet ${num(ours)} m/s (zhlazeno na srovnatelnou síť). Vlny jsou ${same > 0.5 ? 'převážně na stejných místech.' : same > 0.2 ? 'na stejných místech jen zčásti.' : 'na jiných místech, výsledku věřte méně.'}`;
+            d2 = { section: { ...sec, w }, text };
+        } catch (err) {
+            d2Error = err instanceof Error ? err.message : 'Porovnání se nepodařilo.';
+        }
+        finish(t);
     }
 
     function clearMap() {
@@ -392,23 +870,68 @@
     }
 
     function redraw() {
-        if (!scene || !grid || !diag) {
+        if (!scene || !sceneGrid || !diag || tab === 'help') {
             return;
         }
-        wMax = Math.max(2, Math.min(8, Math.ceil(diag.maxW * 0.7)));
-        let L_: MapLayer;
-        if (layer === 'w') {
-            L_ = { kind: 'w', data: wMap(scene, alt), max: wMax };
-        } else if (layer === 'rotor') {
-            L_ = { kind: 'rotor', data: scene.field.rotor };
-        } else {
-            const c = layer === 'climb' ? climbMap(scene, alt, sink) : ceilingMap(scene, alt, sink);
-            L_ = { kind: 'climb', data: c, lo: alt, hi: Math.max(alt + 1000, altMax) };
+        const s = scene;
+        const g = sceneGrid;
+        const waves = tab === 'waves';
+        wMax = waves ? W_FIXED : Math.max(2, Math.min(8, Math.ceil(diag.maxW * 0.7)));
+        const shape = waves ? shapeMap(s, alt) : null;
+        const [a, b] = inner(s.n);
+        crest = 0;
+        if (shape) {
+            const v: number[] = [];
+            for (let j = a; j < b; j += 2) {
+                for (let i = a; i < b; i += 2) {
+                    const x = shape[j * s.n + i];
+                    if (x === x) {
+                        v.push(x);
+                    }
+                }
+            }
+            v.sort((x, y) => x - y);
+            const c = v[Math.floor(v.length * 0.995)] ?? 0;
+            crest = c >= 25 ? Math.round(c / 10) * 10 : 0;
         }
-        const url = drawMap(L_, N).toDataURL();
-        const [a, b] = inner(N);
-        const nw = fromCell(grid, a, a);
-        const se = fromCell(grid, b, b);
+        const brk = breakAt(s, alt);
+        hasBreak = brk.some(v => v > 0);
+        let L_: MapLayer;
+        if (layer === 'shape' && shape) {
+            L_ = { kind: 'field', data: shape, max: SHAPE_MAX, shape: true, solid: true, brk };
+        } else if (layer === 'rotor') {
+            L_ = { kind: 'rotor', data: s.rotor };
+        } else if (layer === 'cloud') {
+            L_ = { kind: 'cloud', data: cloudMap(s) };
+        } else if (layer === 'climb') {
+            L_ = { kind: 'climb', data: climbMap(s, alt, sink) };
+        } else if (layer === 'ceiling') {
+            L_ = { kind: 'climb', data: ceilingMap(s, alt, sink) };
+        } else if (layer === 'break') {
+            L_ = { kind: 'climb', data: breakMap(s) };
+        } else {
+            L_ = { kind: 'field', data: wMap(s, alt), max: wMax, shape: false, solid: waves, brk };
+        }
+
+        const calm = diag.wind.speed < 7 ? ' Vítr je na vlnu slabý, zkuste nejvyšší sloupec ve vývoji v čase.' : '';
+        empty = '';
+        if (layer === 'break') {
+            if (diag.breakAlt !== diag.breakAlt) {
+                empty = 'Výpočet tu teď lámání vln neukazuje.';
+            }
+        } else if (L_.kind === 'climb' && L_.data.top.every(v => v !== v)) {
+            empty = `Od ${alt} m výš teď vlna nikde nepřekoná opadání kluzáku, proto je mapa prázdná.${calm}`;
+        } else if (L_.kind === 'field' && diag.maxW < 0.3) {
+            empty = `Teď tu téměř žádná vlna není.${calm}`;
+        } else if (L_.kind === 'rotor' && L_.data.every(v => v <= 0.5)) {
+            empty = 'Výpočet tu teď rotor neukazuje.';
+        } else if (L_.kind === 'cloud' && !L_.data.some(v => v === 1 || v === 2)) {
+            empty = 'Vlnové mraky tu teď nevycházejí, vzduch je na ně suchý nebo je vlna slabá.';
+        }
+
+        const url = drawMap(L_, s.n).toDataURL();
+        const nw = fromCell(g, a, a);
+        const se = fromCell(g, b, b);
         const bounds: L.LatLngBoundsExpression = [[se.lat, nw.lon], [nw.lat, se.lon]];
         if (overlay) {
             overlay.setBounds(bounds);
@@ -417,37 +940,85 @@
             overlay = new L.ImageOverlay(url, bounds, { opacity: 0.85 }).addTo(map);
         }
 
-        const dir = diag.wind.dir;
-        section = crossSection(scene, point[0], point[1], dir);
-        const ends = section.ends.map(([x, y]) => {
-            const p = fromCell(grid as Grid, x, y);
+        const q = Math.round(point[1]) * s.n + Math.round(point[0]);
+        const prof = localProfile(s, q);
+        sectionDir = windAt(prof, diag.ridge).dir;
+        const zMin = Math.max(0, s.ref - 200);
+        const half = trueRatio ? ((CEILING - zMin) / 1000) * ((Math.max(200, width) - 44) / 264) * 0.5 : 45;
+        section = crossSection(s, point[0], point[1], sectionDir, Math.min(45, half));
+        const cells = section.cells;
+        const ends = [cells[0], cells[cells.length - 1]].map(([x, y]) => {
+            const p = fromCell(g, x, y);
             return [p.lat, p.lon] as [number, number];
         });
         line?.remove();
         line = new L.Polyline(ends, { color: '#191919', weight: 2, dashArray: '6 5' }).addTo(map);
 
-        const s = scene;
+        clouds = cloudLayers(s, q)
+            .filter(c => c[2] !== 3 && c[0] < CEILING)
+            .map(c => `V bodě ${c[2] === 2 ? 'pravděpodobný' : 'možný'} vlnový mrak asi od ${round100(c[0])} do ${round100(c[1])} m.`);
+        climbPath = waves ? null : climbFrom(s, point[0], point[1], alt, sink);
+        climbText = describeClimb(s);
+
         table = [];
-        for (let z = Math.ceil((s.prof.ref + 1) / 500) * 500; z <= s.prof.ref + 9500; z += 500) {
+        for (let z = Math.ceil((s.ref + 1) / 500) * 500; z <= CEILING; z += 500) {
+            const k = Math.min(s.nl - 1.001, (z - s.ref) / s.lz);
+            const k0 = Math.floor(k);
+            const w0 = bilinear(s.w[k0], s.n, point[0], point[1]);
             table.push({
                 z,
-                ...windAt(s.prof, z),
-                w: bilinear(wMap(s, z).map(v => (v !== v ? 0 : v)), N, point[0], point[1]),
-                n: Math.sqrt(sample(s.prof, s.prof.n2, z)),
-                spread: sample(s.prof, s.prof.spread, z),
+                ...windAt(prof, z),
+                w: w0 + (bilinear(s.w[k0 + 1], s.n, point[0], point[1]) - w0) * (k - k0),
+                n: Math.sqrt(sample(prof, prof.n2, z)),
+                spread: sample(prof, prof.spread, z),
             });
         }
     }
+
+    function describeClimb(s: Scene): string {
+        if (!climbPath) {
+            return `Z ${alt} m tady vlna nevynese: vzduch nestoupá rychleji, než je opadání kluzáku (${num(sinkAt(sink, alt))} m/s). Zkuste zelené místo na mapě.`;
+        }
+        const { top, end, path } = climbPath;
+        const e = path[path.length - 1];
+        const dx = (e[0] - path[0][0]) * s.dx;
+        const dy = (e[1] - path[0][1]) * s.dx;
+        const km = Math.hypot(dx, dy) / 1000;
+        const dir = ['sever', 'severovýchod', 'východ', 'jihovýchod', 'jih', 'jihozápad', 'západ', 'severozápad'][
+            Math.round(((Math.atan2(dx, -dy) * 180) / Math.PI + 360) / 45) % 8
+        ];
+        const cl = path.filter(p => p[3]);
+        return [
+            `Vlna nese z ${alt} m do ${round100(top)} m.`,
+            km > 1 ? `Dráha sleduje náklon vlny, vrchol leží asi ${Math.round(km)} km na ${dir}.` : '',
+            end === 'ceiling' ? 'Končí na stropu výpočtu 13 km, vlna může sahat výš.'
+                : `Končí tam, kde se stoupání vzduchu vyrovná opadání kluzáku (${num(sinkAt(sink, top))} m/s).`,
+            cl.length ? `Cestou je možný mrak, asi od ${round100(cl[0][2])} m.` : '',
+            top > s.prof.topData ? 'Vrchol leží nad daty modelu, je to jen odhad.' : '',
+        ].filter(Boolean).join(' ');
+    }
+
+    const sectionOpts = () => ({
+        width, height: 300, zMin: Math.max(0, (scene as Scene).ref - 200), zMax: CEILING, max: wMax, alt,
+        topData: (scene as Scene).prof.topData,
+    });
 
     function paintSection() {
         if (!section || !scene) {
             return;
         }
-        view = drawSection(canvas, section, {
-            width, height: 300,
-            zMin: Math.max(0, scene.prof.ref - 200), zMax: scene.prof.ref + 9500,
-            max: wMax, alt,
-        });
+        const { dir, origin, dx } = section;
+        const path = climbPath?.path.map(
+            p => [(((p[0] - origin[0]) * dir[0] + (p[1] - origin[1]) * dir[1]) * dx) / 1000, p[2], p[3]] as [number, number, number],
+        );
+        view = drawSection(canvas, section, { ...sectionOpts(), path });
+        stretch = view.stretch;
+    }
+
+    function paintD2() {
+        if (d2 && scene) {
+            drawSection(canvas2, d2.section, { ...sectionOpts(), topData: CEILING, plain: true });
+        }
     }
 
     function hover(e: MouseEvent) {
@@ -463,37 +1034,54 @@
             tip = '';
             return;
         }
-        tip =
-            z < s.elev[i]
-                ? `Terén ${Math.round(s.elev[i])} m n. m.`
-                : `${Math.round(s.z[k])} m · ${num(s.w[i][k])} m/s · ${num(Math.abs(d))} km ${d >= 0 ? 'po větru' : 'proti větru'}${s.cloud[i][k] ? ' · vlnový mrak' : ''}`;
+        tip = z < s.elev[i]
+            ? `Terén ${Math.round(s.elev[i])} m n. m.`
+            : `${Math.round(s.z[k])} m · ${num(s.w[i][k])} m/s · ${num(Math.abs(d))} km ${d >= 0 ? 'po větru' : 'proti větru'}` +
+              ['', ' · možný mrak', ' · pravděpodobný mrak', ' · oblačnost'][s.cloud[i][k]] + (s.brk[i][k] ? ' · lámání vlny' : '');
     }
 
     function pickTime(i: number) {
-        if (data) {
+        if (soundings.length) {
+            const t = soundings[0].data.ts[i];
             setTime(i);
-            store.set('timestamp', data.ts[i]);
+            store.set('timestamp', t);
         }
     }
 
     function setTime(i: number) {
-        if (i !== ti) {
-            ti = i;
-            compute();
+        if (i === ti) {
+            return;
         }
+        ti = i;
+        const resume = task?.label.startsWith('Počítám vývoj');
+        if (resume) {
+            seriesJob++;
+        }
+        compute().then(() => {
+            if (resume) {
+                computeSeries();
+            }
+        });
     }
 
     const onTimestamp = (t: number) => {
         clearTimeout(timer);
-        timer = setTimeout(() => data && !busy.startsWith('Stahuji') && setTime(nearest(data.ts, t)), 300);
+        timer = setTimeout(() => {
+            if (soundings.length && !task?.label.startsWith('Stahuji')) {
+                setTime(nearest(soundings[0].data.ts, t));
+            }
+        }, 300);
     };
 
     const onClick = ({ lat, lon }: LatLon) => {
-        if (grid && scene) {
-            const [x, y] = toCell(grid, lat, lon);
-            const [a, b] = inner(N);
+        if (sceneGrid && scene) {
+            const [x, y] = toCell(sceneGrid, lat, lon);
+            const [a, b] = inner(scene.n);
             if (x > a && x < b && y > a && y < b) {
                 point = [x, y];
+                pointLL = { lat, lon };
+                d2 = null;
+                d2Error = '';
                 redraw();
                 return;
             }
@@ -502,17 +1090,16 @@
     };
 
     function recenter() {
-        if (grid) {
-            const p = fromCell(grid, point[0], point[1]);
-            load(p.lat, p.lon);
+        if (pointLL) {
+            load(pointLL.lat, pointLL.lon);
         }
     }
 
     function exportKml() {
-        if (!scene || !grid) {
+        if (!scene || !sceneGrid) {
             return;
         }
-        const kml = buildKml(scene, grid, sink, `Horské vlny ${timeLabel}`);
+        const kml = buildKml(scene, sceneGrid, tab === 'fly' ? sink : 0.5, `Horské vlny ${fmt(sceneTs)}`);
         const href = URL.createObjectURL(new Blob([kml], { type: 'application/vnd.google-earth.kml+xml' }));
         const a = document.createElement('a');
         a.href = href;
@@ -530,6 +1117,10 @@
     };
 
     onMount(() => {
+        if (recall('tab') === 'fly') {
+            tab = 'fly';
+            layer = 'w';
+        }
         singleclick.on(name, onClick);
         store.on('timestamp', onTimestamp);
     });
@@ -537,6 +1128,8 @@
     onDestroy(() => {
         job++;
         solveJob++;
+        seriesJob++;
+        clearInterval(clock);
         clearTimeout(timer);
         clearTimeout(drawTimer);
         singleclick.off(name, onClick);
@@ -546,41 +1139,60 @@
 </script>
 
 <style lang="less">
-    .hint { font-size: 12px; line-height: 1.5; opacity: 0.8; margin: 6px 0 10px; }
-    .foot { margin-top: 18px; }
-    .row { display: flex; gap: 14px; margin-bottom: 10px; }
-    .row label { flex: 1; min-width: 0; font-size: 12px; }
-    .row select, .row input { display: block; width: 100%; margin-top: 4px; }
-    .row select { padding: 5px; color: #191919; background: #fff; border: 0; border-radius: 4px; }
-    .buttons { flex-wrap: wrap; margin-top: 14px; }
-    .buttons button { cursor: pointer; }
+    .hv-hint { font-size: 12px; line-height: 1.5; opacity: 0.8; margin: 6px 0 10px; }
+    .hv-row { display: flex; gap: 14px; margin-bottom: 10px; }
+    .hv-row label { flex: 1; min-width: 0; font-size: 12px; }
+    .hv-row select, .hv-row input { display: block; width: 100%; margin-top: 4px; }
+    .hv-row select { padding: 5px; color: #191919; background: #fff; border: 0; border-radius: 4px; }
+    .hv-buttons { flex-wrap: wrap; margin-top: 14px; }
+    .hv-buttons button { cursor: pointer; }
     h3 { font-size: 15px; margin: 18px 0 6px; }
-    .note { padding: 8px 10px; border-radius: 4px; background: rgba(255, 255, 255, 0.14); font-size: 13px; }
-    .note--bad { background: #9c1f28; color: #fff; }
-    .when { margin: 8px 0 4px; font-size: 13px; }
-    .legend {
-        display: flex; align-items: center; gap: 7px; font-size: 12px;
-        i { flex: 1; height: 10px; border-radius: 3px; }
-        b { width: 14px; height: 14px; border-radius: 3px; }
-        .hatch { background: repeating-linear-gradient(135deg, #191919 0 2px, #6aabf1 2px 6px); }
+    .hv-note { padding: 8px 10px; border-radius: 4px; background: rgba(255, 255, 255, 0.14); font-size: 13px; }
+    .hv-note--bad { background: #9c1f28; color: #fff; }
+    .hv-when { margin: 8px 0 4px; font-size: 13px; }
+    .hv-legend {
+        color: #fff; background: none;
+        display: flex; align-items: center; flex-wrap: wrap; gap: 4px 7px; font-size: 12px;
+        i { display: block; flex: 1; min-width: 120px; height: 10px; border-radius: 3px; }
+        b { display: block; flex: none; width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; }
     }
-    .section { width: 100%; }
+    .hv-alt {
+        flex: 1;
+        i { width: 100%; }
+        div { display: flex; justify-content: space-between; margin-top: 3px; font-variant-numeric: tabular-nums; }
+    }
+    .hv-section { width: 100%; }
     canvas { display: block; border-radius: 4px; cursor: crosshair; }
-    .tip { font-size: 12px; min-height: 18px; margin-top: 4px; font-variant-numeric: tabular-nums; }
+    .hv-tip { font-size: 12px; min-height: 18px; margin-top: 4px; font-variant-numeric: tabular-nums; }
+    .hv-text { font-size: 13px; line-height: 1.55; margin: 4px 0 8px; }
     ul { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.55; }
-    .warn { font-weight: bold; }
-    .bars {
-        display: flex; align-items: flex-end; gap: 2px; height: 68px;
+    .hv-warn { font-weight: bold; }
+    .hv-bars {
+        display: flex; align-items: flex-end; gap: 1px; height: 68px;
         button {
             flex: 1; height: 100%; padding: 0; border: 0; background: none; cursor: pointer;
             display: flex; align-items: flex-end;
         }
         span { display: block; width: 100%; background: #6aabf1; border-radius: 4px 4px 0 0; }
         button:hover span { background: #cce3fd; }
-        .now span { background: #fbb315; }
+        .hv-now span { background: #fbb315; }
     }
-    .axis { display: flex; justify-content: space-between; font-size: 11px; opacity: 0.8; margin-top: 4px; }
+    .hv-axis { display: flex; justify-content: space-between; font-size: 11px; opacity: 0.8; margin-top: 4px; }
     summary { cursor: pointer; font-size: 13px; margin-top: 10px; }
     table { width: 100%; font-size: 12px; font-variant-numeric: tabular-nums; border-collapse: collapse; }
     th, td { text-align: right; padding: 3px 4px; }
+    .hv-tabs {
+        display: flex; gap: 4px; margin: 6px 0 12px;
+        button {
+            flex: 1; padding: 8px 4px; border: 0; border-radius: 4px; cursor: pointer; font: inherit; font-size: 14px;
+            color: #fff; background: rgba(255, 255, 255, 0.12);
+        }
+        button[aria-selected='true'] { background: #fff; color: #191919; }
+    }
+    .hv-task {
+        font-size: 11px; line-height: 1.6; min-height: 18px; opacity: 0.85; font-variant-numeric: tabular-nums;
+        button { margin-left: 8px; padding: 0 6px; font: inherit; border: 1px solid currentColor; border-radius: 3px; background: none; color: inherit; cursor: pointer; }
+    }
+    .hv-check { display: flex; align-items: center; gap: 6px; font-size: 12px; margin: 6px 0; cursor: pointer; }
+    .hv-disclaimer { margin-top: 18px; padding: 8px 10px; border-left: 3px solid #df7359; font-size: 12px; line-height: 1.5; }
 </style>

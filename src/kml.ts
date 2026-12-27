@@ -1,14 +1,14 @@
 import type { Scene } from './analysis';
-import { inner, wMap } from './analysis';
+import { CEILING, inner, wMap } from './analysis';
 import { css, wColor } from './render';
 import type { Grid } from './terrain';
 import { fromCell } from './terrain';
 
 /** 3D stoupání pro Google Earth: vodorovné pásy po 1 000 m, kde w překračuje práh. */
-export function buildKml(s: Scene, g: Grid, sink: number, title: string): string {
+export function buildKml(s: Scene, g: Grid, threshold: number, title: string): string {
     const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;');
     const [a, b] = inner(s.n);
-    const bins = [0, 1, 2, 3, 5].map(d => sink + d);
+    const bins = [0, 1, 2, 3, 5].map(d => threshold + d);
     const styles = bins
         .map((v, i) => {
             const [r, gg, bl] = (css(wColor(v + 1, 6)).match(/\d+/g) as string[]).map(q =>
@@ -26,21 +26,21 @@ export function buildKml(s: Scene, g: Grid, sink: number, title: string): string
         });
         return c;
     };
-    const top = s.prof.ref + (s.field.levels.length - 1) * s.prof.dz;
+    const step = s.n > 300 ? 4 : 2;
     const folders: string[] = [];
-    for (let alt = Math.ceil((s.prof.ref + 500) / 1000) * 1000; alt <= top; alt += 1000) {
+    for (let alt = Math.ceil((s.ref + 500) / 1000) * 1000; alt <= CEILING; alt += 1000) {
         const w = wMap(s, alt);
         const polys: string[] = [];
-        for (let j = a; j < b; j += 2) {
+        for (let j = a; j < b; j += step) {
             let start = a;
             let cur = -1;
-            for (let i = a; i <= b; i += 2) {
+            for (let i = a; i <= b; i += step) {
                 const c = i < b ? cls(w[j * s.n + i]) : -1;
                 if (c === cur) {
                     continue;
                 }
                 if (cur >= 0) {
-                    const P = [[start, j], [i, j], [i, j + 2], [start, j + 2], [start, j]]
+                    const P = [[start, j], [i, j], [i, j + step], [start, j + step], [start, j]]
                         .map(([x, y]) => fromCell(g, x - 1, y - 1))
                         .map(p => `${p.lon.toFixed(4)},${p.lat.toFixed(4)},${alt}`)
                         .join(' ');

@@ -24,19 +24,53 @@ export interface WaveField {
     rotor: Float32Array;
 }
 
-/** tření [1/s]: vlnový vlak zeslábne na třetinu asi za 80 minut unášení větrem */
-const EPS = 2e-4;
-const H_RHO = 8500;
+export interface SolveStats {
+    /** efektivní síla vlny 2–6 km nad okolím [m/s] */
+    rms: number;
+    /** převládající vlnová délka [km] */
+    lambda: number;
+}
 
-export function solveWaves(
+export interface SolveOptions {
+    withRotor?: boolean;
+    withEta?: boolean;
+    friction?: number;
+    /** tření v přízemní vrstvě */
+    surface?: boolean;
+    /** váha výsledku v každé buňce; bez ní 1 */
+    weight?: Float32Array;
+    /** pole, ke kterému se výsledek přičte */
+    into?: WaveField;
+    /** voláno průběžně s podílem hotové práce; může výpočet pozastavit nebo výjimkou ukončit */
+    tick?: (done: number) => Promise<void> | void;
+}
+
+export function emptyField(n: number, dx: number, levels: number[], withEta = true): WaveField {
+    return {
+        n, dx, levels,
+        w: levels.map(() => new Float32Array(n * n)),
+        eta: withEta ? levels.map(() => new Float32Array(n * n)) : [],
+        rotor: new Float32Array(n * n),
+    };
+}
+
+/** tření [1/s]: vlnový vlak zeslábne na třetinu asi za 2 hodiny unášení větrem */
+const EPS = 1.5e-4;
+const H_RHO = 8500;
+/** součinitel odporu členitého povrchu a výška přízemní vrstvy; linearizované tření ε = 2·Cd·U/H */
+const CD = 0.01;
+const H_BL = 1000;
+
+export async function solveWaves(
     h: Float32Array,
     n: number,
     dx: number,
     prof: Profile,
     levels: number[],
-    withRotor = true,
-    friction = EPS,
-): WaveField {
+    opt: SolveOptions = {},
+): Promise<WaveField & SolveStats> {
+    const { withRotor = true, withEta = true, friction = EPS, surface = true, weight, tick } = opt;
+    const half = n / 2;
     const nn = n * n;
     const { nz, dz } = prof;
     const fft = new FFT2(n);
@@ -45,9 +79,9 @@ export function solveWaves(
     fft.transform(hr, hi);
 
     const nl = levels.length;
-    const spec = new Float32Array(nl * nn * 2);
+    const spec = new Float32Array(nl * nn);
     const rotLv = withRotor ? [0, 2, 4, 6] : [];
-    const rotSpec = rotLv.map(() => new Float32Array(nn * 2));
+    const rotSpec = rotLv.map(() => new Float32Array(nn));
 
     // vrstvy řešíme shora dolů, pracovní pole pro jednu K
     const wr = new Float64Array(nz);
@@ -56,18 +90,36 @@ export function solveWaves(
     const di = new Float64Array(nz);
     const lg = new Float64Array(nz);
     const eps = Float64Array.from({ length: nz }, (_, k) => {
-        const s = Math.max(0, (k * dz - 12000) / 2000);
-        return friction * (1 + 2 * s * s);
+        const z = k * dz;
+        const s = Math.max(0, (z - 16000) / 2500);
+        const bl = surface && z < H_BL ? (2 * CD * Math.hypot(prof.u[k], prof.v[k])) / H_BL : 0;
+        return friction * (1 + 3 * s * s) + bl;
     });
+    let e0sum = 0;
+    let k0sum = 0;
+    const kLam = levels.reduce((b, l, i) => (Math.abs(l * dz - 3000) < Math.abs(levels[b] * dz - 3000) ? i : b), 0);
     const dk = (2 * Math.PI) / (n * dx);
     const speed = Float64Array.from({ length: nz }, (_, k) =>
         Math.max(1, Math.hypot(prof.u[k], prof.v[k])),
     );
 
+    // řádky s krátkými vlnami se přeskakují; postup měříme podle skutečné práce
+    const kMax = 2.6 / dx;
+    const work = Array.from({ length: n }, (_, j) => {
+        const l = (j < half ? j : j - n) * dk;
+        return Math.abs(l) < kMax ? Math.sqrt(kMax * kMax - l * l) : 0;
+    });
+    const total = work.reduce((a, b) => a + b, 0);
+    let done = 0;
+
     for (let j = 0; j < n; j++) {
         if (j === n / 2) {
             continue;
         }
+        if (tick) {
+            await tick((0.7 * done) / total);
+        }
+        done += work[j];
         const l = (j < n / 2 ? j : j - n) * dk;
         for (let i = 0; i < n / 2; i++) {
             if (i === 0 && (j === 0 || j > n / 2)) {
@@ -125,8 +177,18 @@ export function solveWaves(
                 const pi = sr * mi + si * mr;
                 const Wr = wr[z + 1];
                 const Wi = wi[z + 1];
-                const Dr = dr[z + 1];
-                const Di = di[z + 1];
+                let Dr = dr[z + 1];
+                let Di = di[z + 1];
+                if (eps[z] !== eps[z + 1]) {
+                    // tlak je na rozhraní spojitý, tedy spojité je σc·w': skok tření mění sklon w
+                    const sg = k * prof.u[z] - l * prof.v[z];
+                    const d = sg * sg + eps[z] * eps[z];
+                    const fr = (sg * sg + eps[z] * eps[z + 1]) / d;
+                    const fi = (sg * (eps[z] - eps[z + 1])) / d;
+                    const t = Dr * fr - Di * fi;
+                    Di = Dr * fi + Di * fr;
+                    Dr = t;
+                }
                 let a1 = cr * Wr - ci * Wi - (tr * Dr - ti * Di);
                 let a2 = cr * Wi + ci * Wr - (tr * Di + ti * Dr);
                 let b1 = pr * Wr - pi * Wi + cr * Dr - ci * Di;
@@ -160,9 +222,14 @@ export function solveWaves(
             for (let o = 0; o < nl; o++) {
                 const z = levels[o];
                 const f = Math.exp(lg[z] - lg[0] + (z * dz) / (2 * H_RHO));
-                const p = (o * nn + q) * 2;
+                const p = (o * nn) + (j * half + i) * 2;
                 spec[p] = f * (gr * wr[z] - gi * wi[z]);
                 spec[p + 1] = f * (gr * wi[z] + gi * wr[z]);
+                if (o === kLam && K < 0.0032) {
+                    const E = spec[p] ** 2 + spec[p + 1] ** 2;
+                    e0sum += E;
+                    k0sum += E * K;
+                }
             }
             for (let o = 0; o < rotLv.length; o++) {
                 const z = rotLv[o];
@@ -171,8 +238,8 @@ export function solveWaves(
                 const xi = f * (gr * di[z] + gi * dr[z]);
                 // u' ve směru větru = i (K·e)/K² ∂w/∂z, dělené rychlostí větru
                 const c = (k * prof.u[z] - l * prof.v[z]) / (speed[z] * speed[z] * K2);
-                rotSpec[o][q * 2] = -c * xi;
-                rotSpec[o][q * 2 + 1] = c * xr;
+                rotSpec[o][(j * half + i) * 2] = -c * xi;
+                rotSpec[o][(j * half + i) * 2 + 1] = c * xr;
             }
         }
     }
@@ -206,32 +273,72 @@ export function solveWaves(
         // transform dělí n v každém směru, tedy celkem n²
     };
 
-    const w: Float32Array[] = [];
-    const eta: Float32Array[] = [];
+    const out = opt.into ?? emptyField(n, dx, levels, withEta);
+    const add = (dst: Float32Array, src: Float64Array) => {
+        if (weight) {
+            for (let q = 0; q < nn; q++) {
+                dst[q] += weight[q] * src[q];
+            }
+        } else {
+            for (let q = 0; q < nn; q++) {
+                dst[q] += src[q];
+            }
+        }
+    };
+    const lo = Math.round(n * 0.14);
+    const hi2 = n - lo;
+    let sq = 0;
+    let cnt = 0;
+    const stat = (a: Float64Array, z: number) => {
+        if (z * dz < 2000 || z * dz > 6000) {
+            return;
+        }
+        for (let j = lo; j < hi2; j++) {
+            for (let i = lo; i < hi2; i++) {
+                sq += a[j * n + i] ** 2;
+            }
+        }
+        cnt += (hi2 - lo) ** 2;
+    };
     for (let o = 0; o < nl; o++) {
+        if (tick) {
+            await tick(0.7 + (0.28 * o) / nl);
+        }
         const z = levels[o];
         const e = eps[z];
-        pair((q, i, j) => {
-            const p = (o * nn + q) * 2;
+        pair((_, i, j) => {
+            const p = o * nn + (j * half + i) * 2;
             const a = spec[p];
             const b = spec[p + 1];
+            if (!withEta) {
+                return [a, b, 0, 0];
+            }
             const s = i * dk * prof.u[z] - (j < n / 2 ? j : j - n) * dk * prof.v[z];
             // η = w / (i σc) = w / (e + i s)
             const d = s * s + e * e;
             return [a, b, (a * e + b * s) / d, (b * e - a * s) / d];
         });
-        w.push(Float32Array.from(re));
-        eta.push(Float32Array.from(im));
-    }
-
-    const rotor = new Float32Array(nn);
-    for (let o = 0; o < rotLv.length; o += 2) {
-        const A = rotSpec[o];
-        const B = rotSpec[o + 1];
-        pair(q => [A[q * 2], A[q * 2 + 1], B[q * 2], B[q * 2 + 1]]);
-        for (let q = 0; q < nn; q++) {
-            rotor[q] = Math.max(rotor[q], -re[q], -im[q]);
+        stat(re, z);
+        add(out.w[o], re);
+        if (withEta) {
+            add(out.eta[o], im);
         }
     }
-    return { n, dx, levels, w, eta, rotor };
+
+    if (withRotor) {
+        const rot = new Float64Array(nn);
+        for (let o = 0; o < rotLv.length; o += 2) {
+            const A = rotSpec[o];
+            const B = rotSpec[o + 1];
+            pair((_, i, j) => {
+                const p = (j * half + i) * 2;
+                return [A[p], A[p + 1], B[p], B[p + 1]];
+            });
+            for (let q = 0; q < nn; q++) {
+                rot[q] = Math.max(rot[q], -re[q], -im[q]);
+            }
+        }
+        add(out.rotor, rot);
+    }
+    return { ...out, rms: Math.sqrt(sq / Math.max(1, cnt)), lambda: k0sum > 0 ? (2 * Math.PI * e0sum) / k0sum / 1000 : 0 };
 }
