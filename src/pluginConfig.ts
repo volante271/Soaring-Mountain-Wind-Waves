@@ -2,7 +2,7 @@ import type { ExternalPluginConfig } from '@windy/interfaces';
 
 const config: ExternalPluginConfig = {
     name: 'windy-plugin-horske-vlny',
-    version: '0.6.0',
+    version: '1.0.0',
     icon: '≋',
     title: 'Mountain Gravity Waves',
     description: 'Gravity waves over mountains: how high they reach, their shape, cross-section, wave clouds and breaking.',
@@ -14,7 +14,7 @@ const config: ExternalPluginConfig = {
     routerPath: '/mountain-waves/:lat?/:lon?',
     addToContextmenu: true,
     listenToSingleclick: true,
-    private: true,
+    private: false,
 };
 
 export default config;
