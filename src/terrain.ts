@@ -48,13 +48,13 @@ const loadTile = (z: number, x: number, y: number): Promise<Uint8ClampedArray> =
             c.width = c.height = 256;
             const ctx = c.getContext('2d', { willReadFrequently: true });
             if (!ctx) {
-                reject(new Error('Prohlížeč nedovolil načíst terén.'));
+                reject(new Error('The browser did not allow the terrain to be read.'));
                 return;
             }
             ctx.drawImage(img, 0, 0);
             resolve(ctx.getImageData(0, 0, 256, 256).data);
         };
-        img.onerror = () => reject(new Error('Nepodařilo se stáhnout terén. Zkuste to znovu.'));
+        img.onerror = () => reject(new Error('The terrain could not be downloaded. Please try again.'));
         img.src = `${URL_}/${z}/${x}/${y}.png`;
     });
 

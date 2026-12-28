@@ -1,181 +1,193 @@
 <p class="hh-warn">
-    <b>Upozornění</b><br />
-    Tento nástroj nesmí být použit jako podklad k vyhodnocení bezpečnosti jakéhokoli letu. Data i způsob výpočtu
-    mohou obsahovat principiální chyby.
+    <b>Warning</b><br />
+    This tool must not be used as a basis for assessing the safety of any flight. Both the data and the calculation
+    method may contain fundamental errors.
 </p>
+<p>Tip: For the best readability, use one of the static outdoor maps or the aerial map as the basemap.</p>
 
 <details open>
-    <summary>Co jsou horské vlny</summary>
-    <svg viewBox="0 0 420 190" role="img" aria-label="Schéma: vítr přechází přes hřeben a za ním se vlní">
+    <summary>What mountain waves are</summary>
+    <svg viewBox="0 0 420 190" role="img" aria-label="Diagram: wind crosses a ridge and forms waves behind it">
         <rect width="420" height="190" rx="4" fill="#f3f3ef" />
         <g fill="none" stroke="#4a4a46" stroke-width="1.3">
             <path d="M8 40 C90 40 110 26 150 32 S200 62 235 44 S285 26 315 40 S370 48 412 40" />
             <path d="M8 70 C90 70 105 48 145 54 S195 100 232 74 S282 50 314 72 S368 84 412 72" />
             <path d="M8 100 C85 100 100 70 140 76 S192 136 230 104 S280 78 312 104 S366 114 412 102" />
         </g>
-        <path d="M8 172 C70 172 95 168 118 122 S150 92 162 128 S186 172 230 172 L412 172 L412 190 L8 190Z" fill="#6b6b66" />
+        <path d="M8 172 C70 172 95 168 118 122 S150 92 162 128 S186 172 230 172 L412 172 L412 190 L8 190Z" fill="#5a4430" />
         <path d="M250 50 C262 34 300 34 314 50 C300 56 264 56 250 50Z" fill="#1459d6" fill-opacity=".45" stroke="#1459d6" />
-        <g fill="none" stroke="#f08a00" stroke-width="2.2">
+        <g fill="none" stroke="#000000" stroke-width="2.2">
             <path d="M262 142 a14 11 0 1 1 13 12" />
             <path d="M270 158 l5 -4 l-4 -5" />
         </g>
         <g font-size="11" fill="#191919" font-family="sans-serif">
-            <text x="10" y="128">vítr →</text>
-            <text x="236" y="26">vlnový mrak</text>
+            <text x="10" y="128">wind →</text>
+            <text x="236" y="26">wave cloud</text>
             <text x="294" y="146">rotor</text>
-            <text x="122" y="185" fill="#fff">hřeben</text>
+            <text x="122" y="185" fill="#fff">ridge</text>
         </g>
     </svg>
+
     <p>
-        Když vítr narazí na hory, musí vystoupat. Je-li vzduch stabilní, za hřebenem se vrací dolů, setrvačností
-        přestřelí a začne kmitat. Vzniknou vlny, které stojí na místě, zatímco vzduch jimi proudí. Mohou sahat
-        mnohem výš než samotné hory a za hřebenem se i několikrát opakovat.
+        When wind meets mountains, it has to rise. If the air is stable, it sinks back behind the ridge, overshoots and
+        starts to oscillate. The resulting waves stand still while the air flows through them. They can reach much
+        higher than the mountains themselves and may repeat several times behind the ridge.
     </p>
     <ul>
-        <li><b>Lentikularis, vlnový mrak:</b> čočkovitý oblak na hřbetu vlny. Vítr jím profukuje, ale on stojí.</li>
-        <li><b>Rotor:</b> převrácené, silně turbulentní proudění u země pod hřbetem vlny.</li>
-        <li><b>Lámání vln:</b> příliš strmá vlna se převrátí a rozpadne v turbulenci, podobně jako vlna na moři.</li>
+        <li><b>Lenticularis, wave cloud:</b> a lens-shaped cloud on the crest of a wave. Wind blows through it, yet it stays in place.</li>
+        <li><b>Rotor:</b> overturned, severely turbulent flow near the ground below a wave crest.</li>
+        <li><b>Wave breaking:</b> a wave that is too steep overturns and collapses into turbulence, much like a wave at sea.</li>
     </ul>
 </details>
 
 <details>
-    <summary>Začínáme</summary>
+    <summary>Getting started</summary>
     <ol>
-        <li>Klikněte do mapy na hory. Plugin stáhne terén a data a během chvíle nakreslí vlny.</li>
-        <li>Ve <b>Vývoji v čase</b> klikněte na vysoký sloupec. Tehdy má být vlna nejsilnější.</li>
-        <li>Posuvníkem <b>Výška</b> zvolte, v jaké hladině chcete mapu vidět.</li>
-        <li>Klikněte na zajímavé místo uvnitř oblasti. Řez po větru se přesune tam.</li>
-        <li>Prohlédněte si řez: ukazuje vlnu z boku, od země do 13 km.</li>
+        <li>Click on mountains in the map. The plugin downloads terrain and weather data and draws the waves.</li>
+        <li>In <b>Development over time</b>, click a high bar. That is when the wave should be strongest.</li>
+        <li>Use the <b>Altitude</b> slider to choose the height shown on the map.</li>
+        <li>Click an interesting place inside the pink frame. The cross-section moves there.</li>
+        <li>Look at the cross-section: it shows the wave from the side, from the ground up to 13 km.</li>
     </ol>
-    <p>Klik mimo spočtenou oblast spočítá novou. Prázdná nebo jednobarevná mapa obvykle znamená, že vlna není.</p>
+    <p>
+        A click outside the pink frame calculates a new area. If the inside of the frame is almost empty, there is no
+        significant wave. In <b>Plugin opacity</b> you can set how much of the basemap shows through.
+    </p>
 </details>
 
 <details>
-    <summary>Co chci zjistit a kde to najdu</summary>
+    <summary>What I want to know and where to find it</summary>
     <table>
         <tbody>
-            <tr><td>Jaký tvar má vlna nad horami</td><td>Vlny: Tvar vlny, řez</td></tr>
-            <tr><td>Kde vzduch stoupá a klesá</td><td>Stoupání a klesání</td></tr>
-            <tr><td>Kde se mohou tvořit vlnové mraky</td><td>Vlny: Vlnové mraky, řez</td></tr>
-            <tr><td>Jak se vlna mění během dne</td><td>Vývoj v čase</td></tr>
-            <tr><td>Kde může být silná turbulence</td><td>Lámání vln, Rotor</td></tr>
-            <tr><td>Kam až vynese stoupání z určité výšky</td><td>Létání: Kam vynese stoupání odsud</td></tr>
-            <tr><td>Jak vysoko sahá použitelné stoupání</td><td>Létání: Strop vlny</td></tr>
-            <tr><td>Co si o tom myslí jiný model</td><td>Jistota, Porovnat s ICON-D2</td></tr>
-            <tr><td>Přesné hodnoty v jednom místě</td><td>Tabulka hodnot v bodě</td></tr>
+            <tr><td>What shape the wave has above the mountains</td><td>Waves: Wave shape, cross-section</td></tr>
+            <tr><td>Where the air rises and sinks</td><td>Lift and sink</td></tr>
+            <tr><td>Where wave clouds may form</td><td>Waves: Wave clouds, cross-section</td></tr>
+            <tr><td>How the wave changes during the day</td><td>Development over time</td></tr>
+            <tr><td>Where severe turbulence is possible</td><td>Wave breaking, Rotor</td></tr>
+            <tr><td>How high the lift goes from a given altitude</td><td>Flying: How high the lift takes you from here</td></tr>
+            <tr><td>How high usable lift reaches</td><td>Flying: Wave ceiling</td></tr>
+            <tr><td>What another model says</td><td>Confidence, Compare with ICON-D2</td></tr>
+            <tr><td>Exact values at one place</td><td>Table of values at the point</td></tr>
         </tbody>
     </table>
 </details>
 
 <details>
-    <summary>Vrstvy a barvy</summary>
+    <summary>Layers and colours</summary>
     <ul>
         <li>
-            <b>Tvar vlny:</b> o kolik metrů je vzduch ve zvolené výšce zvednutý (oranžová) nebo stlačený (fialová)
-            proti průměru oblasti. Oranžové pruhy jsou hřbety, fialové údolí. Stupnice je pevná, takže se dají
-            porovnávat různé dny.
+            <b>Wave shape:</b> how many metres the air at the chosen altitude is raised (orange) or lowered (purple)
+            against the area average. Orange bands are crests, purple ones troughs. Less than 25 m is left uncoloured.
         </li>
         <li>
-            <b>Stoupání a klesání:</b> svislá rychlost vzduchu. Zelená stoupá, červená klesá. V režimu Vlny je stupnice
-            pevná, v režimu Létání se přizpůsobuje síle vlny.
+            <b>Lift and sink:</b> vertical air speed. Orange rises, grey sinks. The scale is always the same and finer for
+            weak waves, so different days and places can be compared. Less than 0.3 m/s is left uncoloured.
         </li>
         <li>
-            <b>Vlnové mraky:</b> světle modrá znamená <i>možný</i> mrak, vzduch je těsně u nasycení. Sytě modrá
-            znamená <i>pravděpodobný</i>, vlna ho zvedá s rezervou. Šedá je oblačnost nebo mlha i bez vlny.
+            <b>Yellow and black:</b> yellow is lift above 8 m/s, black is sink above 8 m/s. Such values are rare even in high mountains. It may be
+            an extreme wave, but also a model error, because the simplified calculation can exaggerate above steep terrain.
         </li>
         <li>
-            <b>Lámání vln:</b> barva udává nejnižší výšku, kde se vlna pravděpodobně láme. V ostatních vrstvách a v řezu
-            je takové místo ohraničené purpurově.
+            <b>Wave clouds:</b> light blue is a <i>possible</i> cloud, the air is close to saturation. Strong blue is
+            <i>probable</i>, the wave lifts the air well past saturation. Turquoise is cloud or fog present even without a wave.
         </li>
-        <li><b>Rotor:</b> oranžová je silné zpomalení větru u země, tmavá možné obrácené proudění.</li>
         <li>
-            <b>Kam vynese stoupání odsud:</b> barva je nadmořská výška, kam byste se ze zvolené výšky dostali. Dráha
-            sleduje náklon vlny, takže vrchol může ležet i několik kilometrů vedle. Bílá linka ohraničuje místa,
-            kde je cestou možný mrak.
+            <b>Wave breaking:</b> the colour is the lowest altitude where the wave is probably breaking. In other layers and
+            in the cross-section such places have a violet outline.
         </li>
-        <li><b>Strop vlny:</b> nejvyšší místo s dostatečným stoupáním, ať se k němu odsud dá dostat, nebo ne.</li>
+        <li><b>Rotor:</b> black is a possible rotor (in the cross-section a strip along the ground), meaning reversed flow near the ground. Dark grey is a strong slowdown of the wind.</li>
+        <li>
+            <b>How high the lift takes you from here:</b> the colour is the altitude reached from the chosen altitude. The
+            path follows the tilt of the wave, so its top may lie several kilometres away. A white outline marks places
+            where cloud is possible on the way.
+        </li>
+        <li><b>Wave ceiling:</b> the highest place with sufficient lift, whether or not it can be reached from here.</li>
     </ul>
-    <p>Výšky mají stejné barvy jako mapa letadel ADS-B Exchange, takže stejná barva vždy znamená stejnou výšku.</p>
+    <p>Altitudes use the colours of the ADS-B Exchange aircraft map, so the same colour always means the same altitude.</p>
 </details>
 
 <details>
-    <summary>Opadání kluzáku</summary>
+    <summary>Glider sink rate</summary>
     <p>
-        Opadání (klesavost) je rychlost, jakou kluzák v klidném vzduchu ztrácí výšku. Udává se v m/s pro 0 m
-        mezinárodní standardní atmosféry (MSA) a závisí na rychlosti letu podle rychlostní poláry.
+        The sink rate is how fast a glider loses height in still air. It is given in m/s for 0 m of the International
+        Standard Atmosphere (ISA) and depends on airspeed, as described by the speed polar.
     </p>
     <p>
-        Zadané opadání platí pro 0 m MSA a je vstupní hodnotou výpočtu. S výškou a klesající hustotou vzduchu se
-        opadání zvětšuje a plugin to při výpočtu zohledňuje. Z 0,8 m/s je v 6 km asi 1,1 m/s a ve 13 km asi 1,7 m/s.
+        The value you set applies to 0 m ISA and is the input of the calculation. As altitude increases and air density
+        falls, the sink rate grows, and the plugin accounts for that. A sink rate of 0.8 m/s becomes about 1.1 m/s at 6 km
+        and about 1.7 m/s at 13 km.
     </p>
     <p>
-        Zadejte opadání při rychlosti, kterou se skutečně letí. Ve vlně často fouká silněji, než je rychlost
-        minimálního opadání, a skutečná hodnota je pak vyšší.
+        Set the sink rate for the airspeed actually flown. In waves the wind is often stronger than the airspeed of
+        minimum sink, and the real value is then higher.
     </p>
 </details>
 
 <details>
-    <summary>Jak to počítá</summary>
+    <summary>How it is calculated</summary>
     <ol>
-        <li><b>Terén</b> se načte v síti po 700 m, u jemného výpočtu po 350 m. Oblast má asi 130 km.</li>
+        <li><b>Terrain</b> is loaded on a 700 m grid, or 350 m for the fine calculation. The pink frame is about 130 km wide.</li>
         <li>
-            <b>Stav vzduchu</b> (vítr, teplota, vlhkost po výškách) se vezme z pěti míst posunutých proti větru, aby
-            popisoval vzduch, který na hory teprve přitéká. Výsledky se plynule propojí.
+            <b>The state of the air</b> (wind, temperature and humidity by altitude) is taken at five places shifted upwind,
+            so that it describes the air that is about to reach the mountains. The results are blended smoothly.
         </li>
         <li>
-            <b>Vlny</b> spočítá lineární model: zjistí, jak se vychýlení vzduchu nad terénem šíří vzhůru a po větru.
-            Započítá stáčení větru, tření u země i to, že v nasyceném vzduchu je stabilita nižší.
+            <b>Waves</b> are calculated by a linear model: it finds how the displacement of air above the terrain spreads
+            upwards and downwind. It includes wind turning with height, friction near the ground and the lower stability of
+            saturated air.
         </li>
-        <li><b>Kde by se vlna lámala,</b> tam se její síla omezí a výš pokračuje jen zeslabená.</li>
+        <li><b>Where the wave would break,</b> its strength is limited and only a weakened wave continues above.</li>
         <li>
-            <b>Kombinace modelů</b> kreslí mapu z ECMWF. ALADIN a ICON-D2 slouží jako kontrola, zda dávají podobně
-            silnou vlnu na podobném místě. Výsledky se neprůměrují, posunuté vlny by se navzájem vyrušily.
+            <b>The model combination</b> draws the map from ECMWF. ALADIN and ICON-D2 serve as a check of whether they give a
+            similarly strong wave in a similar place. The results are not averaged, because shifted waves would cancel out.
         </li>
     </ol>
     <p>
-        <b>Spočítat jemně</b> zpřesní terén, ne vstupní data o počasí. Pomůže hlavně v členitých horách. Obrázek je
-        podrobnější, předpověď tím jistější není.
+        <b>Fine calculation</b> refines the terrain, not the weather input. It helps mainly in rugged mountains. The picture
+        is more detailed, but the forecast is not more certain.
     </p>
 </details>
 
 <details>
-    <summary>Čemu věřit a čemu ne</summary>
+    <summary>What to trust and what not</summary>
     <ul>
-        <li><b>Spíš ano:</b> zda vlna bude, kterým směrem se táhne, přibližná délka a vývoj v čase.</li>
-        <li><b>S rezervou:</b> přesná síla v m/s, výška dostupu, hranice mraků a poloha vln daleko za hřebenem.</li>
-        <li><b>Málo:</b> cokoli v místech lámání, u země v úzkých údolích, na frontách a při bouřkách.</li>
-        <li><b>Jistota</b> říká jen to, jak se shodují vstupní data. Všechna se mohou mýlit stejně.</li>
-        <li><b>Bělavá část řezu</b> leží nad daty modelu a je jen odhad.</li>
-        <li><b>Řez je svisle natažený.</b> Skutečný sklon ukáže přepínač „Skutečný poměr stran“.</li>
-        <li>Výpočet nezahrnuje termiku, srážky ani brízy a nebyl ověřen měřením.</li>
+        <li><b>Rather yes:</b> whether there will be a wave, its direction, approximate wavelength and development over time.</li>
+        <li><b>With caution:</b> exact strength in m/s, climb altitude, cloud limits and the position of waves far behind the ridge.</li>
+        <li><b>Hardly:</b> anything where waves break, near the ground in narrow valleys, at fronts and in thunderstorms.</li>
+        <li><b>Confidence</b> only says how well the input data agree. They can all be wrong in the same way.</li>
+        <li><b>The whitish part of the cross-section</b> lies above the model data and is only an estimate.</li>
+        <li><b>The cross-section is stretched vertically.</b> The True aspect ratio switch shows the real slope.</li>
+        <li>Thermals, precipitation and local breezes are not included, and the results have not been verified against measurements.</li>
     </ul>
     <p>
-        Dobrou kontrolou je satelitní vrstva Windy: při dostatku vlhkosti na ní vlny bývají vidět jako rovnoběžné
-        pruhy mraků.
+        The Windy satellite layer is a good check: with enough humidity, waves are often visible there as parallel bands of
+        cloud.
     </p>
 </details>
 
 <details>
-    <summary>Porovnání s ICON-D2</summary>
+    <summary>Comparison with ICON-D2</summary>
     <p>
-        ICON-D2 je plný model německé meteorologické služby se sítí asi 2 km. Svislý pohyb vzduchu počítá sám, proto
-        je nezávislou kontrolou. Vlny kratší než zhruba 10 km ale zachytí špatně nebo vůbec. Pokrývá střední Evropu a
-        nejbližší dva dny. Po stisknutí tlačítka se poloha řezu odešle službě Open-Meteo, která data poskytuje.
+        ICON-D2 is a full model of the German weather service with a grid of about 2 km. It calculates vertical air motion
+        itself, so it is an independent check. It captures waves shorter than about 10 km poorly or not at all. It covers
+        central Europe and the next two days. When you press the button, the position of the cross-section is sent to
+        Open-Meteo, which provides the data.
     </p>
 </details>
 
 <details>
-    <summary>Slovníček a zdroje</summary>
+    <summary>Glossary and sources</summary>
     <ul>
-        <li><b>w:</b> svislá rychlost vzduchu, kladná nahoru.</li>
-        <li><b>N:</b> míra stability. Čím vyšší, tím rychleji se vzduch vrací do původní výšky.</li>
-        <li><b>T−Td:</b> kolik stupňů chybí vzduchu do nasycení.</li>
-        <li><b>NH/U:</b> poměr výšky hor a stability k větru. Nad 1 se vlny lámou a vzduch hory obtéká.</li>
-        <li><b>Sondáž:</b> svislý profil větru, teploty a vlhkosti v jednom místě.</li>
+        <li><b>w:</b> vertical air speed, positive upwards.</li>
+        <li><b>N:</b> a measure of stability. The higher it is, the faster air returns to its original height.</li>
+        <li><b>T−Td:</b> how many degrees the air is from saturation.</li>
+        <li><b>NH/U:</b> mountain height and stability relative to wind. Above 1, waves break and air flows around the mountains.</li>
+        <li><b>Sounding:</b> a vertical profile of wind, temperature and humidity at one place.</li>
+        <li><b>AMSL:</b> above mean sea level.</li>
     </ul>
     <p>
-        Počasí: Windy.com (ECMWF, ALADIN, ICON a další). Terén: Terrain Tiles, Mapzen, AWS Open Data. Porovnání:
-        Open-Meteo.com, data DWD, licence CC BY 4.0. Barvy výšek: tar1090 / ADS-B Exchange.
+        Weather: Windy.com (ECMWF, ALADIN, ICON and others). Terrain: Terrain Tiles, Mapzen, AWS Open Data. Comparison:
+        Open-Meteo.com, DWD data, CC BY 4.0. Altitude colours: tar1090 / ADS-B Exchange.
     </p>
 </details>
 

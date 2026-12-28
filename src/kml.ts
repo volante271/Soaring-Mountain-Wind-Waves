@@ -11,7 +11,7 @@ export function buildKml(s: Scene, g: Grid, threshold: number, title: string): s
     const bins = [0, 1, 2, 3, 5].map(d => threshold + d);
     const styles = bins
         .map((v, i) => {
-            const [r, gg, bl] = (css(wColor(v + 1, 6)).match(/\d+/g) as string[]).map(q =>
+            const [r, gg, bl] = (css(wColor(v + 1)).match(/\d+/g) as string[]).map(q =>
                 Number(q).toString(16).padStart(2, '0'),
             );
             return `<Style id="s${i}"><LineStyle><width>0</width></LineStyle><PolyStyle><color>99${bl}${gg}${r}</color><outline>0</outline></PolyStyle></Style>`;

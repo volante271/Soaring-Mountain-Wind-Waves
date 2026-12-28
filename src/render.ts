@@ -3,28 +3,54 @@ import { bilinear, inner } from './analysis';
 
 type RGB = [number, number, number];
 const hex = (h: string): RGB => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)) as RGB;
-/** stoupání zelené, klesání červené (rozlišitelné i při barvosleposti) */
-const UP = ['#efefec', '#c3ead9', '#7fd0b4', '#2fae8c', '#0a7a66'].map(hex);
-const DOWN = ['#efefec', '#f3b8a4', '#df7359', '#b52f22', '#6d0d10'].map(hex);
+/** Stupně svislé rychlosti [m/s]: jemné u slabých vln, nad posledním jedna výrazná barva pro každý směr. */
+export const W_STOPS = [0, 0.3, 1, 2, 4, 8];
+export const W_MAX = W_STOPS[W_STOPS.length - 1];
+/** pod touto hodnotou je mapa průhledná [m/s] a [m] */
+const W_MIN = W_STOPS[1];
+const SHAPE_MIN = 25;
+/** stoupání signální oranžová, klesání nenápadná šedá */
+const UP = ['#efefec', '#ffe0c7', '#ffb980', '#ff8c33', '#ff6200', '#c43300'].map(hex);
+const DOWN = ['#efefec', '#dedede', '#c2c2c2', '#a0a0a0', '#7c7c7c', '#565656'].map(hex);
+/** oblačnost, která je v modelu i bez vlny */
+export const CLOUD_BASE = '#00a39b';
+/** mimo stupnici: stoupání žluté, klesání černé */
+export const EXTREME_LIFT = '#ffe600';
+export const EXTREME_SINK = '#000000';
+const EXTREME_LIFT_RGB = hex(EXTREME_LIFT);
+const EXTREME_SINK_RGB = hex(EXTREME_SINK);
 /** tvar vlny: hřbet oranžový, údolí fialové */
 const CREST = ['#efefec', '#fbd9a5', '#f1a340', '#c96a07', '#7f3b08'].map(hex);
 const TROUGH = ['#efefec', '#d5d0e8', '#a79bcb', '#6f55a5', '#3a1a6b'].map(hex);
 export const CLOUD = '#1459d6';
-export const BREAK = '#c800c0';
-export const ROTOR = '#f08a00';
-export const ROTOR_STRONG = '#3a1d00';
+export const BREAK = '#7a1fff';
+/** rámeček spočtené oblasti */
+export const FRAME = '#ff1493';
+export const ROTOR = '#5a5a5a';
+export const ROTOR_STRONG = '#000000';
 
 const ramp = (r: RGB[], t: number): RGB => {
     const x = Math.min(0.9999, Math.max(0, t)) * (r.length - 1);
     const i = Math.floor(x);
     return [0, 1, 2].map(c => r[i][c] + (r[i + 1][c] - r[i][c]) * (x - i)) as RGB;
 };
-export const wColor = (w: number, max: number): RGB => ramp(w >= 0 ? UP : DOWN, Math.abs(w) / max);
+export const wColor = (w: number): RGB => {
+    const v = Math.abs(w);
+    if (v > W_MAX) {
+        return w > 0 ? EXTREME_LIFT_RGB : EXTREME_SINK_RGB;
+    }
+    let i = 0;
+    while (i < W_STOPS.length - 2 && v > W_STOPS[i + 1]) {
+        i++;
+    }
+    return ramp(w >= 0 ? UP : DOWN, (i + (v - W_STOPS[i]) / (W_STOPS[i + 1] - W_STOPS[i])) / (W_STOPS.length - 1));
+};
 export const shapeColor = (h: number, max: number): RGB => ramp(h >= 0 ? CREST : TROUGH, Math.abs(h) / max);
 export const css = (c: RGB) => `rgb(${c.map(Math.round).join(',')})`;
 const gradient = (f: (t: number) => RGB) =>
     `linear-gradient(90deg,${Array.from({ length: 17 }, (_, i) => css(f(i / 8 - 1))).join(',')})`;
-export const wLegend = gradient(t => wColor(t, 1));
+/** legenda má stupně rozložené rovnoměrně */
+export const wLegend = `linear-gradient(90deg,${[...DOWN.slice(1).reverse(), ...UP].map(css).join(',')})`;
 export const shapeLegend = gradient(t => shapeColor(t, 1));
 
 /** Barvy výšek jako na mapách ADS-B Exchange (tar1090): [výška ve stopách, odstín], [odstín, světlost]. */
@@ -61,8 +87,8 @@ const HIGHLIGHT = false;
 export const altLegend = `linear-gradient(90deg,${Array.from({ length: 53 }, (_, i) => css(altColor((ALT_TOP * i) / 52))).join(',')})`;
 
 export type MapLayer =
-    /** solid = i slabé hodnoty krycí barvou; brk = místa lámání ve zvolené výšce */
-    | { kind: 'field'; data: Float32Array; max: number; shape: boolean; solid: boolean; brk: Uint8Array }
+    /** brk = místa lámání ve zvolené výšce */
+    | { kind: 'field'; data: Float32Array; max: number; shape: boolean; brk: Uint8Array }
     | { kind: 'climb'; data: Climb }
     | { kind: 'cloud'; data: Uint8Array }
     | { kind: 'rotor'; data: Float32Array };
@@ -83,6 +109,7 @@ export function drawMap(layer: MapLayer, n: number): HTMLCanvasElement {
         img.data[o + 3] = alpha;
     };
     const cloud = hex(CLOUD);
+    const base = hex(CLOUD_BASE);
     const brk = hex(BREAK);
     const rotor = hex(ROTOR);
     const strong = hex(ROTOR_STRONG);
@@ -101,12 +128,14 @@ export function drawMap(layer: MapLayer, n: number): HTMLCanvasElement {
                 const v = bilinear(layer.data, n, gx, gy);
                 if (layer.brk[q] && edge(c => layer.brk[c] > 0, gx, gy, 2)) {
                     put(o, brk, 255);
-                } else if (v !== v) {
-                    put(o, [90, 90, 90], 110);
-                } else {
-                    const t = Math.abs(v) / layer.max;
-                    put(o, layer.shape ? shapeColor(v, layer.max) : wColor(v, layer.max),
-                        layer.solid ? 185 : Math.max(0, Math.min(205, (t - 0.03) * 420)));
+                } else if (v === v) {
+                    // hodnoty kolem nuly nic neříkají, mapa pod nimi zůstává čistá
+                    const m = Math.abs(v);
+                    const min = layer.shape ? SHAPE_MIN : W_MIN;
+                    if (m >= min) {
+                        const rgb = layer.shape ? shapeColor(v, layer.max) : wColor(v);
+                        put(o, rgb, Math.min(225, 110 + ((m / min - 1) / 2.5) * 115));
+                    }
                 }
             } else if (layer.kind === 'climb') {
                 const { top, cloud: cl } = layer.data;
@@ -123,7 +152,7 @@ export function drawMap(layer: MapLayer, n: number): HTMLCanvasElement {
             } else if (layer.kind === 'cloud') {
                 const v = layer.data[q];
                 if (v === 3) {
-                    put(o, [130, 130, 130], 70);
+                    put(o, base, 75);
                 } else if (v) {
                     const e = edge(c => layer.data[c] === 1 || layer.data[c] === 2, gx, gy);
                     put(o, cloud, e ? 255 : v === 2 ? 170 : 85);
@@ -131,7 +160,7 @@ export function drawMap(layer: MapLayer, n: number): HTMLCanvasElement {
             } else {
                 const v = bilinear(layer.data, n, gx, gy);
                 if (v > 0.5) {
-                    put(o, v > 1 ? strong : rotor, 190);
+                    put(o, v > 1 ? strong : rotor, v > 1 ? 255 : 200);
                 }
             }
         }
@@ -152,7 +181,6 @@ export interface SectionOptions {
     height: number;
     zMin: number;
     zMax: number;
-    max: number;
     alt: number;
     /** nad touto výškou jsou vstupní data jen odhad */
     topData: number;
@@ -207,7 +235,7 @@ export function drawSection(cv: HTMLCanvasElement, s: Section, o: SectionOptions
         const cz = (zAt(T + j * 2 + 1) - s.z[0]) / lz;
         for (let i = 0; i < bw; i++) {
             const v = val(s.w, (i / Math.max(1, bw - 1)) * (s.dist.length - 1.001), cz);
-            const rgb = v === v ? wColor(v, o.max) : ([255, 255, 255] as RGB);
+            const rgb = v === v ? wColor(v) : ([255, 255, 255] as RGB);
             const p = (j * bw + i) * 4;
             img.data[p] = rgb[0];
             img.data[p + 1] = rgb[1];
@@ -272,7 +300,7 @@ export function drawSection(cv: HTMLCanvasElement, s: Section, o: SectionOptions
     };
 
     if (!o.plain) {
-        region((i, k) => s.cloud[i][k] === 3, 'rgba(120,120,120,0.32)', null);
+        region((i, k) => s.cloud[i][k] === 3, 'rgba(0,163,155,0.26)', null);
         region((i, k) => s.cloud[i][k] === 1, 'rgba(20,89,214,0.28)', null);
         region((i, k) => s.cloud[i][k] === 2, 'rgba(20,89,214,0.55)', null);
         region((i, k) => s.cloud[i][k] === 1 || s.cloud[i][k] === 2, null, CLOUD);
@@ -285,7 +313,7 @@ export function drawSection(cv: HTMLCanvasElement, s: Section, o: SectionOptions
             s.dist.forEach((d, i) => (i ? ctx.lineTo(x(d), y(s.z[k] + s.eta[i][k])) : ctx.moveTo(x(d), y(s.z[k] + s.eta[i][k]))));
             ctx.stroke();
         }
-        region((i, k) => s.brk[i][k] > 0, 'rgba(200,0,192,0.10)', BREAK, 1.6);
+        region((i, k) => s.brk[i][k] > 0, 'rgba(122,31,255,0.12)', BREAK, 1.6);
     }
 
     // vrstva nad daty modelu
@@ -305,7 +333,7 @@ export function drawSection(cv: HTMLCanvasElement, s: Section, o: SectionOptions
         ctx.font = '11px sans-serif';
         ctx.textAlign = 'left';
         ctx.textBaseline = 'top';
-        const label = 'nad daty modelu, jen odhad';
+        const label = 'above model data, estimate only';
         ctx.fillStyle = 'rgba(255,255,255,0.9)';
         ctx.fillRect(L + 2, T + 2, ctx.measureText(label).width + 6, 14);
         ctx.fillStyle = '#191919';
@@ -318,15 +346,18 @@ export function drawSection(cv: HTMLCanvasElement, s: Section, o: SectionOptions
     s.dist.forEach((d, i) => ctx.lineTo(x(d), y(s.elev[i])));
     ctx.lineTo(L + pw, T + ph);
     ctx.closePath();
-    ctx.fillStyle = '#6b6b66';
+    ctx.fillStyle = '#5a4430';
     ctx.fill();
     if (!o.plain) {
-        s.dist.forEach((d, i) => {
-            if (s.rotor[i] > 0.5) {
-                ctx.fillStyle = s.rotor[i] > 1 ? ROTOR_STRONG : ROTOR;
-                ctx.fillRect(x(d) - cw / 2, y(s.elev[i]) - 5, cw + 0.5, 5);
-            }
-        });
+        // bílý podklad ve zvláštním průchodu, aby mezi sloupci nevznikaly mezery
+        for (const base of [true, false]) {
+            s.dist.forEach((d, i) => {
+                if (s.rotor[i] > 0.5) {
+                    ctx.fillStyle = base ? '#ffffff' : s.rotor[i] > 1 ? ROTOR_STRONG : ROTOR;
+                    ctx.fillRect(x(d) - cw / 2, y(s.elev[i]) - (base ? 8.5 : 7), cw + 0.7, base ? 8.5 : 5.5);
+                }
+            });
+        }
     }
     // zvolená výška a bod
     ctx.strokeStyle = '#191919';
@@ -381,11 +412,11 @@ export function drawSection(cv: HTMLCanvasElement, s: Section, o: SectionOptions
     ctx.textBaseline = 'top';
     const step = d1 - d0 > 50 ? 20 : 5;
     for (let d = Math.ceil(d0 / step) * step; d <= d1; d += step) {
-        ctx.fillText(d === 0 ? 'bod' : `${d > 0 ? '+' : '−'}${Math.abs(d)}`, Math.min(L + pw - 10, Math.max(L + 10, x(d))), T + ph + 3);
+        ctx.fillText(d === 0 ? 'point' : `${d > 0 ? '+' : '−'}${Math.abs(d)}`, Math.min(L + pw - 10, Math.max(L + 10, x(d))), T + ph + 3);
     }
     ctx.textAlign = 'left';
-    ctx.fillText('návětří', L, T + ph + 16);
+    ctx.fillText('upwind', L, T + ph + 16);
     ctx.textAlign = 'right';
-    ctx.fillText('km po větru →', L + pw, T + ph + 16);
+    ctx.fillText('km downwind →', L + pw, T + ph + 16);
     return view;
 }

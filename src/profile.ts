@@ -84,7 +84,7 @@ export function buildProfile(levels: SoundingLevel[], ref: number): Profile {
     // Hladiny hluboko pod terénem jsou v modelech jen extrapolace.
     const L = levels.filter(l => l.gh > ref - 100);
     if (L.length < 4) {
-        throw new Error('Model pro tento bod nedodal dost výškových hladin.');
+        throw new Error('The model did not provide enough altitude levels for this point.');
     }
     const uv = L.map(l => {
         const a = (l.dir * Math.PI) / 180;

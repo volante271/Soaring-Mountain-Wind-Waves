@@ -24,14 +24,14 @@ export async function fetchIconD2(points: { lat: number; lon: number }[], ts: nu
         if (!res.ok) {
             const reason = (body as { reason?: string } | null)?.reason ?? '';
             throw new Error(res.status === 429
-                ? 'Open-Meteo hlásí vyčerpaný limit dotazů. Zkuste to později.'
-                : `ICON-D2 pro toto místo nebo čas nemá data.${reason ? ` (${reason})` : ''}`);
+                ? 'Open-Meteo reports that the request limit has been reached. Please try later.'
+                : `ICON-D2 has no data for this place or time.${reason ? ` (${reason})` : ''}`);
         }
     } catch (e) {
         if (e instanceof Error && !/abort|fetch|network|load failed/i.test(`${e.name} ${e.message}`)) {
             throw e;
         }
-        throw new Error('Data ICON-D2 se nepodařilo stáhnout. Zbytek pluginu funguje dál.');
+        throw new Error('ICON-D2 data could not be downloaded. The rest of the plugin still works.');
     } finally {
         clearTimeout(timer);
     }
@@ -42,7 +42,7 @@ export async function fetchIconD2(points: { lat: number; lon: number }[], ts: nu
             .sort((a, b) => a[0] - b[0]),
     }));
     if (cols.length !== points.length || cols.filter(c => c.levels.length > 3).length < points.length * 0.6) {
-        throw new Error('ICON-D2 pro toto místo nebo čas nemá data. Pokrývá střední Evropu a nejbližších 48 hodin.');
+        throw new Error('ICON-D2 has no data for this place or time. It covers central Europe and the next 48 hours.');
     }
     return cols;
 }

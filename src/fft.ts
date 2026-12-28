@@ -8,7 +8,7 @@ export class FFT2 {
 
     constructor(readonly n: number) {
         if (n < 2 || n & (n - 1)) {
-            throw new Error('Velikost FFT musí být mocnina 2');
+            throw new Error('FFT size must be a power of 2');
         }
         this.cos = new Float64Array(n / 2);
         this.sin = new Float64Array(n / 2);
