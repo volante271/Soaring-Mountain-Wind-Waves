@@ -3,7 +3,9 @@ import { blendProfiles, ridgeWind, sample } from './profile';
 import type { WaveField } from './solver';
 
 /** Horní hranice výpočtu [m n. m.], běžná a v režimu do 30 km */
-export const CEILING = 13000;
+export const CEILING = 16000;
+/** Sem spolehlivě sahají data z Windy; výš se počítá, jen když se podaří stáhnout GFS [m n. m.] */
+export const CEILING_WINDY = 13000;
 export const CEILING_HIGH = 30000;
 /** Oblačnost nad touto výškou je už perleťová [m n. m.] */
 const NACREOUS = 15000;
@@ -41,13 +43,25 @@ export interface Scene {
     cloud: Uint8Array[];
     /** 1 = vlna se tu pravděpodobně láme */
     brk: Uint8Array[];
-    rotor: Float32Array;
     lambda: number;
-    /** kde vlna zeslábne na polovinu své největší síly [m n. m.] */
-    fade: Float32Array;
-    /** pro každou hladinu index nejvyšší hladiny, kam sahá souvisle stoupající pruh; 0 = tady nestoupá */
-    reach: Uint8Array[];
+    /** strop vlny [m n. m.], NaN = vlna je tu příliš slabá */
+    crown: Float32Array;
+    /** výška souvislé vrstvy, ve které se vlna láme a výrazně slábne [m n. m.], NaN = není */
+    layer: Float32Array;
+    /** 1 = strop tu zvedl až vlnový mrak */
+    raised: Uint8Array;
 }
+
+/** Jak se určuje strop vlny; 'half' je pravidlo z verze 0.4.0 (polovina největší síly), pro případný návrat. */
+const TOP_RULE: 'sway' | 'half' = 'sway';
+/** Vlna sahá tak vysoko, dokud vzduch zvedá a stlačuje aspoň o tolik metrů. Nasytí to vzduch, kterému chybí asi 1,2 °C. */
+export const SWAY = 150;
+/** Když je pohyb slabší v tlustší vrstvě než tato [m], vlna tam končí a případný pohyb výš už je jiná vlna. */
+const GAP = 2000;
+/** Vrstva lámání: v okolí jedné vlny z ní vychází v průměru méně než tato část výchylky. */
+const BREAK_LEFT = 0.65;
+/** Lámání níž než tolik metrů nad hřebeny je místní a strop vlny neurčuje. */
+const BREAK_ABOVE = 1500;
 
 export type Tick = (done: number) => Promise<void> | void;
 
@@ -233,6 +247,11 @@ export async function buildScene(
     const prevEta = Float32Array.from(eta[0]);
     const cur = new Float32Array(nn);
     const sat = new Float32Array(nn);
+    // okolí, ve kterém se hledá hřbet i údolí vlny: 8 km, u dlouhých vln třikrát tolik
+    const around = Math.max(1, Math.round((11 * n) / 256));
+    const layer = new Float32Array(nn).fill(NaN);
+    const left = new Float32Array(nn);
+    let start: Float32Array | null = null;
     for (let k = 1; k < nl; k++) {
         await tick?.((0.4 * k) / nl);
         const z = field.levels[k];
@@ -269,6 +288,24 @@ export async function buildScene(
         }
         prevEta.set(cur);
         despeckle(brk[k], n, next);
+
+        // kolik z vlny zbylo proti výšce těsně nad hřebeny, v průměru přes okolí
+        const alt = ref + z * dz;
+        if (alt >= ridge + BREAK_ABOVE && alt <= top) {
+            if (!start) {
+                start = Float32Array.from(s);
+            } else {
+                for (let q = 0; q < nn; q++) {
+                    left[q] = s[q] / start[q];
+                }
+                wideMean(left, n, Math.max(1, Math.round(around / 2)));
+                for (let q = 0; q < nn; q++) {
+                    if (layer[q] !== layer[q] && left[q] < BREAK_LEFT) {
+                        layer[q] = alt;
+                    }
+                }
+            }
+        }
     }
 
     // 2) převod na skutečné výšky
@@ -299,8 +336,8 @@ export async function buildScene(
             }
             const t = Math.min(1, Math.max(0, (Z - z[i]) / (z[i + 1] - z[i])));
             w[k][q] = wc[i] * (1 - t) + wc[i + 1] * t;
-            // těsně u země jde o obtékání a rotory, ne o lámání vlny
-            brk[k][q] = Z + ref > elev[q] + 300 ? (t < 0.5 ? bc[i] : bc[i + 1]) : 0;
+            // pod úrovní hřebenů jde o obtékání terénu, ne o lámání vlny
+            brk[k][q] = Z + ref > Math.max(elev[q] + 300, ridge) ? (t < 0.5 ? bc[i] : bc[i + 1]) : 0;
         }
     }
 
@@ -353,95 +390,106 @@ export async function buildScene(
         }
     }
 
-    // 4) strop vlny: kde zeslábne na polovinu své největší síly. Síla je rychlost opravená o řídnutí vzduchu.
-    const fade = new Float32Array(nn).fill(top);
+    // 4) strop vlny
+    const crown = new Float32Array(nn);
     const best = new Float32Array(nn);
-    const open = new Uint8Array(nn).fill(1);
     const before = new Float32Array(nn);
     const env = new Float32Array(nn);
-    const around = Math.max(1, Math.round((11 * n) / 256));
+    const low = new Float32Array(nn);
+    const lens = new Uint8Array(nn);
+    const cover = new Float32Array(nn);
+    const raised = new Uint8Array(nn);
+    const roof = new Float32Array(nn);
     for (let k = 0; k < nl; k++) {
-        await tick?.(0.9 + (0.08 * k) / nl);
+        await tick?.(0.9 + (0.09 * k) / nl);
         const z = ref + k * lz;
-        if (z < ridge) {
+        if (z < ridge || z > top + lz / 2) {
             continue;
         }
-        const thin = prof.thin?.[Math.min(prof.nz - 1, field.levels[k])] ?? Math.exp((k * lz) / 17000);
+        if (TOP_RULE === 'half') {
+            const thin = prof.thin?.[Math.min(prof.nz - 1, field.levels[k])] ?? Math.exp((k * lz) / 17000);
+            for (let q = 0; q < nn; q++) {
+                env[q] = Math.abs(w[k][q]) / thin;
+            }
+            maxAround(env, n, around);
+            for (let q = 0; q < nn; q++) {
+                best[q] = Math.max(best[q], env[q]);
+                if (env[q] >= 0.5 * best[q]) {
+                    crown[q] = z;
+                }
+            }
+            continue;
+        }
+        // výchylka = polovina výšky mezi nejbližším hřbetem a údolím
         for (let q = 0; q < nn; q++) {
-            env[q] = Math.abs(w[k][q]) / thin;
+            env[q] = eta[k][q];
+            low[q] = -eta[k][q];
         }
         maxAround(env, n, around);
+        maxAround(low, n, around);
         for (let q = 0; q < nn; q++) {
-            const v = env[q];
-            if (v > best[q]) {
-                best[q] = v;
-                open[q] = 1;
-                fade[q] = top;
-            } else if (open[q] && v < 0.5 * best[q]) {
-                const f = (before[q] - 0.5 * best[q]) / Math.max(1e-6, before[q] - v);
-                fade[q] = Math.min(top, z - lz + lz * Math.min(1, Math.max(0, f)));
-                open[q] = 0;
+            env[q] = (env[q] + low[q]) / 2;
+        }
+        // hledání v okolí je čtvercové, zaoblíme jeho rohy
+        wideMean(env, n, Math.max(1, Math.round((10 * n) / 256)));
+        for (let q = 0; q < nn; q++) {
+            lens[q] = cloud[k][q] && cloud[k][q] !== CLOUD_KIND.cap ? 1 : 0;
+        }
+        // osamocená políčka mraku jsou šum a strop nezvedají
+        despeckle(lens, n, cover);
+        for (let q = 0; q < nn; q++) {
+            cover[q] = lens[q];
+        }
+        maxAround(cover, n, around);
+        for (let q = 0; q < nn; q++) {
+            const a = env[q];
+            // o kousek výš po krátké mezeře jde pořád o stejnou vlnu
+            const joined = !crown[q] || z - crown[q] <= GAP;
+            // nad vrstvou lámání zbývá jen slabý zbytek vlny
+            const open = !(z > layer[q]);
+            if (a >= SWAY && joined && open) {
+                crown[q] = z;
+                raised[q] = 0;
+            } else if (before[q] >= SWAY && joined && open) {
+                // přesná výška mezi dvěma hladinami
+                crown[q] = z - lz + (lz * (before[q] - SWAY)) / (before[q] - a);
             }
-            before[q] = v;
+            // strop nemůže ležet pod mrakem, který vlna sama vytvořila
+            if (cover[q] && a >= SWAY / 2 && z > crown[q]) {
+                crown[q] = z;
+                raised[q] = 1;
+            }
+            if (lens[q] && a >= SWAY / 2) {
+                roof[q] = z;
+            }
+            before[q] = a;
         }
     }
-    wideMean(fade, n, Math.max(1, Math.round((2 * n) / 256)));
-
-    // 5) kam až souvisle sahá stoupající pruh; s výškou se smí naklánět o buňku na každých 200 m
-    const reach = w.map(() => new Uint8Array(nn));
-    const step = Math.max(1, Math.round((stride * n) / 256));
-    const rise = show / 2;
-    for (let k = nl - 1; k >= 0; k--) {
-        const W = w[k];
-        const above = reach[k + 1];
-        const R = reach[k];
-        for (let j = 0; j < n; j++) {
-            for (let i = 0; i < n; i++) {
-                const q = j * n + i;
-                if (W[q] < rise) {
-                    continue;
-                }
-                let r = k + 1;
-                if (above) {
-                    for (let y = Math.max(0, j - step); y <= Math.min(n - 1, j + step); y += step) {
-                        for (let x = Math.max(0, i - step); x <= Math.min(n - 1, i + step); x += step) {
-                            r = Math.max(r, above[y * n + x]);
-                        }
-                    }
-                }
-                R[q] = r;
-            }
+    // strop je jedna souvislá plocha: zjemnění přes místa, kde existuje
+    const known = crown.map(v => (v > 0 ? 1 : 0));
+    // na hranici výpočtu je skutečný strop někde výš; bez přirážky by ho zjemnění stáhlo pod ni
+    const sum = crown.map(v => (v >= top - lz ? top + 1000 : v));
+    const soft = Math.max(1, Math.round((6 * n) / 256));
+    wideMean(sum, n, soft);
+    wideMean(known, n, soft);
+    for (let q = 0; q < nn; q++) {
+        crown[q] = crown[q] > 0 ? Math.min(top, sum[q] / known[q]) : NaN;
+    }
+    // zjemnění nesmí strop stáhnout pod vypočtený lenticularis; zvedá se plynule i okolí
+    const lack = roof.map((v, q) => (v > crown[q] ? v - crown[q] : 0));
+    if (lack.some(v => v > 0)) {
+        const r = Math.max(1, Math.round(soft / 2));
+        maxAround(lack, n, 3 * r);
+        wideMean(lack, n, r);
+    }
+    for (let q = 0; q < nn; q++) {
+        if (lack[q] > 100) {
+            raised[q] = 1;
         }
+        crown[q] = Math.min(top, crown[q] + lack[q]);
     }
 
-    // Zpomalení na návětří je blokování, ne rotor. Rotor hledáme jen za vyšším terénem,
-    // ve slabém větru je zpomalení běžné a neškodné.
-    const wind = ridgeWind(prof, valley, ridge);
-    const a = (wind.dir * Math.PI) / 180;
-    const ux = Math.sin(a);
-    const uy = -Math.cos(a);
-    const rotor = field.rotor.map((r, q) => {
-        if (wind.speed < 5) {
-            return 0;
-        }
-        if (r <= 0.5) {
-            return r;
-        }
-        const x = q % n;
-        const y = Math.floor(q / n);
-        for (let c = 1; c * dx < 30000; c++) {
-            const i = Math.round(x + ux * c);
-            const j = Math.round(y + uy * c);
-            if (i < 0 || j < 0 || i >= n || j >= n) {
-                break;
-            }
-            if (elev[j * n + i] > elev[q] + 200) {
-                return r;
-            }
-        }
-        return 0;
-    });
-    return { n, dx, elev, profs, weights, prof, ref, valley, ridge, top, show, lz, nl, w, eta, cloud, brk, rotor, lambda, fade, reach };
+    return { n, dx, elev, profs, weights, prof, ref, valley, ridge, top, show, lz, nl, w, eta, cloud, brk, lambda, crown, layer, raised };
 }
 
 export const localProfile = (s: Scene, q: number): Profile =>
@@ -494,16 +542,49 @@ export type AltitudeMap = Float32Array;
 
 /** Strop vlny ve stoupajících pruzích zvolené výšky. Jinde NaN. */
 export function topMap(s: Scene, alt: number): AltitudeMap {
-    const w = wMap(s, alt);
-    const k = Math.min(s.nl - 1, Math.max(0, Math.round((alt - s.ref) / s.lz)));
-    return w.map((v, q) => {
-        if (!(v >= s.show * 0.8)) {
-            return NaN;
+    return wMap(s, alt).map((v, q) => (v >= s.show * 0.8 ? s.crown[q] : NaN));
+}
+
+export type TopReason = 'edge' | 'cloud' | 'layer' | 'breaks' | 'wind' | 'fades';
+
+/** Proč vlna v daném místě nad stropem končí. */
+export function topReason(s: Scene, x: number, y: number): TopReason {
+    const { n } = s;
+    const q = y * n + x;
+    const z = s.crown[q];
+    if (z >= s.top - 1.5 * s.lz) {
+        return 'edge';
+    }
+    if (s.raised[q]) {
+        return 'cloud';
+    }
+    // zjemnění strop o něco posouvá, proto s rezervou
+    if (z >= s.layer[q] - 1000) {
+        return 'layer';
+    }
+    const r = Math.max(1, Math.round((11 * n) / 256));
+    const k0 = Math.max(0, Math.floor((z - 1000 - s.ref) / s.lz));
+    const k1 = Math.min(s.nl - 1, Math.ceil((z + 600 - s.ref) / s.lz));
+    let broken = 0;
+    for (let k = k0; k <= k1; k++) {
+        for (let j = Math.max(0, y - r); j <= Math.min(n - 1, y + r); j++) {
+            for (let i = Math.max(0, x - r); i <= Math.min(n - 1, x + r); i++) {
+                broken += s.brk[k][j * n + i];
+            }
         }
-        const r = s.reach[k][q];
-        const strip = r ? levelZ(s, r - 1) + s.lz / 2 : alt;
-        return Math.max(alt, s.elev[q], Math.min(s.top, s.fade[q], strip));
-    });
+    }
+    if (broken > r * r * 0.15) {
+        return 'breaks';
+    }
+    // vítr ve směru, který vlnu vytvořil: nad stropem výrazně slabší než pod ním
+    const p = localProfile(s, q);
+    const a = (ridgeWind(p, s.valley, s.ridge).dir * Math.PI) / 180;
+    const along = (h: number) => -sample(p, p.u, h) * Math.sin(a) - sample(p, p.v, h) * Math.cos(a);
+    let strongest = 0;
+    for (let h = s.ridge; h <= z; h += 200) {
+        strongest = Math.max(strongest, along(h));
+    }
+    return Math.min(along(z + 500), along(z + 1500)) < 0.6 * strongest ? 'wind' : 'fades';
 }
 
 /** Nejnižší výška, kde se vlna pravděpodobně láme. */
@@ -579,7 +660,6 @@ export interface Diagnostics {
     trapped: boolean;
     maxW: number;
     maxAlt: number;
-    rotorShare: number;
     /** nejnižší výška lámání v oblasti, NaN = nikde */
     breakAlt: number;
 }
@@ -592,13 +672,8 @@ export function diagnose(s: Scene): Diagnostics {
     const { ridge } = s;
     let maxW = 0;
     let maxAlt = 0;
-    let rot = 0;
     for (let j = a; j < b; j++) {
         for (let i = a; i < b; i++) {
-            const q = j * n + i;
-            if (s.rotor[q] > 0.8) {
-                rot++;
-            }
         }
     }
     let breakAlt = NaN;
@@ -646,7 +721,6 @@ export function diagnose(s: Scene): Diagnostics {
         trapped: mean(l2, ridge, ridge + 1500) > 2 * mean(l2, ridge + 3000, ridge + 6000),
         maxW,
         maxAlt,
-        rotorShare: rot / ((b - a) * (b - a)),
         breakAlt,
     };
 }
@@ -667,7 +741,6 @@ export interface Section {
     /** poloha podél větru [km], 0 = zvolený bod, kladně po větru */
     dist: number[];
     elev: number[];
-    rotor: number[];
     /** [sloupec][hladina] */
     w: number[][];
     eta: number[][];
@@ -676,13 +749,45 @@ export interface Section {
     z: number[];
     /** polohy sloupců v síti */
     cells: [number, number][];
-    /** strop vlny ve stoupajících pruzích, jinde NaN */
+    /** strop vlny, NaN = vlna je tu příliš slabá */
     top: number[];
+    /** výška vrstvy lámání, NaN = není */
+    layer: number[];
+    /** tropopauza nad řezem [m n. m.], NaN = nenalezena */
+    tropopause: number;
     /** vítr podél řezu v každé hladině [m/s], kladně po směru řezu */
     along: number[];
 }
 
-export function crossSection(s: Scene, x: number, y: number, dir: number, half = 45, tops?: AltitudeMap): Section {
+/** Tropopauza podle WMO: nejníž, kde teplota klesá nejvýš o 2 K/km, a to v průměru i do 2 km výš. */
+export function tropopause(p: Profile): number {
+    const T = (z: number) => sample(p, p.temp, z);
+    const end = Math.min(p.topData, p.ref + (p.nz - 1) * p.dz) - 2000;
+    for (let z = 5000; z <= end; z += 100) {
+        let calm = T(z) - T(z + 400) <= 0.8;
+        for (let h = 500; h <= 2000 && calm; h += 500) {
+            calm = T(z) - T(z + h) <= 0.002 * h;
+        }
+        if (calm) {
+            return z;
+        }
+    }
+    return NaN;
+}
+
+/** Jaká část zobrazené oblasti má strop až na horní hranici výpočtu. */
+export function atCeiling(s: Scene): number {
+    const [a, b] = inner(s.n);
+    let c = 0;
+    for (let j = a; j < b; j++) {
+        for (let i = a; i < b; i++) {
+            c += s.crown[j * s.n + i] >= s.top - 1.5 * s.lz ? 1 : 0;
+        }
+    }
+    return c / (b - a) ** 2;
+}
+
+export function crossSection(s: Scene, x: number, y: number, dir: number, half = 45): Section {
     const { n } = s;
     const a = (dir * Math.PI) / 180;
     // směr PO větru; řádky rostou k jihu
@@ -690,9 +795,11 @@ export function crossSection(s: Scene, x: number, y: number, dir: number, half =
     const ey = Math.cos(a);
     const cols = 181;
     const out: Section = {
-        dist: [], elev: [], rotor: [], w: [], eta: [], cloud: [], brk: [], cells: [],
+        dist: [], elev: [], w: [], eta: [], cloud: [], brk: [], cells: [],
         z: Array.from({ length: s.nl }, (_, k) => levelZ(s, k)),
         top: [],
+        layer: [],
+        tropopause: tropopause(s.prof),
         along: Array.from({ length: s.nl }, (_, k) => {
             const z = levelZ(s, k);
             // v síti míří řádky k jihu, vítr v k severu
@@ -710,12 +817,13 @@ export function crossSection(s: Scene, x: number, y: number, dir: number, half =
         out.cells.push([cx, cy]);
         out.dist.push(d);
         out.elev.push(bilinear(s.elev, n, cx, cy));
-        out.rotor.push(bilinear(s.rotor, n, cx, cy));
         out.w.push(s.w.map(e => bilinear(e, n, cx, cy)));
         out.eta.push(s.eta.map(e => bilinear(e, n, cx, cy)));
         out.cloud.push(s.cloud.map(e => e[q]));
         out.brk.push(s.brk.map(e => e[q]));
-        out.top.push(tops ? tops[q] : NaN);
+        const smooth = bilinear(s.crown, n, cx, cy);
+        out.top.push(smooth === smooth ? smooth : s.crown[q]);
+        out.layer.push(s.layer[q]);
     }
     return out;
 }

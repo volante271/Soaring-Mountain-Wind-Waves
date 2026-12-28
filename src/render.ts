@@ -27,13 +27,11 @@ export const CLOUD = '#1459d6';
 export const NACRE = '#d63fa8';
 /** klesající vzduch ve vrstvě Wave top */
 export const SINKING = '#787878';
-/** vzduch stojící v údolí */
-const STILL = '#dfe6ea';
+/** pod úrovní hřebenů se nic nekreslí */
+const BLANK = '#eeeeea';
 export const BREAK = '#7a1fff';
 /** rámeček spočtené oblasti */
 export const FRAME = '#ff1493';
-export const ROTOR = '#5a5a5a';
-export const ROTOR_STRONG = '#000000';
 
 const ramp = (r: RGB[], t: number): RGB => {
     const x = Math.min(0.9999, Math.max(0, t)) * (r.length - 1);
@@ -109,8 +107,7 @@ export type MapLayer =
     | { kind: 'field'; data: Float32Array; shape: boolean; brk: Uint8Array }
     | { kind: 'height'; data: AltitudeMap }
     /** strop vlny; w = svislá rychlost ve zvolené výšce, show = od jaké rychlosti se kreslí */
-    | { kind: 'top'; data: AltitudeMap; w: Float32Array; show: number }
-    | { kind: 'rotor'; data: Float32Array };
+    | { kind: 'top'; data: AltitudeMap; w: Float32Array; show: number; crown: Float32Array };
 
 /** Obrázek vnitřní části oblasti (okraje výpočtu se nezobrazují). */
 export function drawMap(layer: MapLayer, n: number, clouds: Uint8Array | null): HTMLCanvasElement {
@@ -141,8 +138,6 @@ export function drawMap(layer: MapLayer, n: number, clouds: Uint8Array | null): 
     const sinking = hex(SINKING);
     const white: RGB = [255, 255, 255];
     const brk = hex(BREAK);
-    const rotor = hex(ROTOR);
-    const strong = hex(ROTOR_STRONG);
     const near = (gx: number, gy: number) => Math.round(gy) * n + Math.round(gx);
     /** Leží obrazový bod uvnitř příznaku těsně u jeho okraje? */
     const edge = (f: (q: number) => boolean, gx: number, gy: number, w = 1) =>
@@ -170,9 +165,9 @@ export function drawMap(layer: MapLayer, n: number, clouds: Uint8Array | null): 
             } else if (layer.kind === 'top') {
                 const v = bilinear(layer.w, n, gx, gy);
                 const f = Math.min(1, Math.max(0, (Math.abs(v) / layer.show - 0.8) / 0.4));
-                if (v < 0 && f > 0) {
+                if (v < 0 && f > 0 && layer.crown[q] === layer.crown[q]) {
                     put(o, sinking, 155 * f);
-                } else if (f > 0) {
+                } else if (v > 0 && f > 0) {
                     // na okraji pruhu chybí hodnota některé ze sousedních buněk
                     const smooth = bilinear(layer.data, n, gx, gy);
                     const top = smooth === smooth ? smooth : layer.data[q];
@@ -189,11 +184,6 @@ export function drawMap(layer: MapLayer, n: number, clouds: Uint8Array | null): 
                     } else {
                         put(o, altColor(v), HIGHLIGHT ? 235 : 215);
                     }
-                }
-            } else {
-                const v = bilinear(layer.data, n, gx, gy);
-                if (v > 0.5) {
-                    put(o, v > 1 ? strong : rotor, v > 1 ? 255 : 200);
                 }
             }
             // mraky leží přes vrstvu: slabá výplň a modrý obrys s bílým lemem, aby byl vidět i na modré
@@ -217,6 +207,8 @@ export function drawMap(layer: MapLayer, n: number, clouds: Uint8Array | null): 
 export interface SectionView {
     dAt: (px: number) => number;
     zAt: (px: number) => number;
+    /** svislá poloha čáry stropu [px] */
+    topAt: (z: number) => number;
     /** kolikrát je svislé měřítko nataženo */
     stretch: number;
 }
@@ -231,14 +223,14 @@ export interface SectionOptions {
     topData: number;
     /** kreslit vlnové mraky */
     clouds: boolean;
-    /** výška hřebenů; pod ní je výsledek jen orientační */
+    /** výška hřebenů; pod ní se kreslí jen terén */
     ridge: number;
-    /** nadmořská výška, pod kterou vzduch v údolích stojí; ne větší než zMin = nikde */
-    still: number;
     /** popis větru */
     wind: string;
     /** jen barvy a terén, bez proudnic, mraků a lámání */
     plain?: boolean;
+    /** ukazatel je na čáře stropu */
+    hot?: boolean;
 }
 
 /** Středy největších souvislých ploch: [sloupec, hladina]. Malé plochy se nepopisují. */
@@ -293,7 +285,9 @@ export function drawSection(cv: HTMLCanvasElement, s: Section, o: SectionOptions
     const y = (z: number) => T + (1 - (z - o.zMin) / (o.zMax - o.zMin)) * ph;
     const dAt = (px: number) => d0 + ((px - L) / pw) * (d1 - d0);
     const zAt = (py: number) => o.zMin + (1 - (py - T) / ph) * (o.zMax - o.zMin);
-    const view = { dAt, zAt, stretch: ph / (o.zMax - o.zMin) / (pw / ((d1 - d0) * 1000)) };
+    // na horním okraji řezu musí zůstat čára stropu celá vidět
+    const yt = (z: number) => Math.max(T + 5, y(z));
+    const view = { dAt, zAt, topAt: yt, stretch: ph / (o.zMax - o.zMin) / (pw / ((d1 - d0) * 1000)) };
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, o.width, o.height);
 
@@ -318,7 +312,7 @@ export function drawSection(cv: HTMLCanvasElement, s: Section, o: SectionOptions
         const cz = (zAt(T + j * 2 + 1) - s.z[0]) / lz;
         for (let i = 0; i < bw; i++) {
             const v = val(s.w, (i / Math.max(1, bw - 1)) * (s.dist.length - 1.001), cz);
-            const rgb = v === v && cz >= 0 ? wColor(v) : UP[0];
+            const rgb = v === v ? wColor(v) : UP[0];
             const p = (j * bw + i) * 4;
             img.data[p] = rgb[0];
             img.data[p + 1] = rgb[1];
@@ -383,6 +377,10 @@ export function drawSection(cv: HTMLCanvasElement, s: Section, o: SectionOptions
     };
 
     const labels: [string, number, number, string][] = [];
+    // pod úrovní hřebenů zůstává prázdno
+    const yr = y(o.ridge);
+    ctx.fillStyle = BLANK;
+    ctx.fillRect(L, yr, pw, T + ph - yr);
     if (!o.plain) {
         if (o.clouds) {
             const kind = (i: number, k: number) => s.cloud[i][k];
@@ -402,6 +400,10 @@ export function drawSection(cv: HTMLCanvasElement, s: Section, o: SectionOptions
                 }
             }
         }
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(L, T, pw, yr - T);
+        ctx.clip();
         // proudnice
         ctx.strokeStyle = 'rgba(0,0,0,0.85)';
         ctx.lineWidth = 1.5;
@@ -418,7 +420,7 @@ export function drawSection(cv: HTMLCanvasElement, s: Section, o: SectionOptions
                     const i = Math.round(part * (s.dist.length - 1));
                     const j = Math.min(s.dist.length - 1, i + 2);
                     const py = y(s.z[k] + s.eta[i][k]);
-                    if (py < T + 4 || s.z[k] + s.eta[i][k] < s.elev[i]) {
+                    if (py < T + 4 || py > yr - 4 || s.z[k] + s.eta[i][k] < s.elev[i]) {
                         continue;
                     }
                     const slope = Math.atan2(y(s.z[k] + s.eta[j][k]) - py, x(s.dist[j]) - x(s.dist[i]));
@@ -437,26 +439,33 @@ export function drawSection(cv: HTMLCanvasElement, s: Section, o: SectionOptions
             }
         }
         region((i, k) => s.brk[i][k] > 0, 'rgba(122,31,255,0.12)', BREAK, 1.6);
-        // pod úrovní hřebenů je výsledek jen orientační, stojící vzduch se nehýbe vůbec
-        const r = y(o.ridge);
-        ctx.fillStyle = 'rgba(255,255,255,0.45)';
-        ctx.fillRect(L, r, pw, T + ph - r);
-        if (o.still > o.zMin + 200) {
-            ctx.fillStyle = STILL;
-            ctx.fillRect(L, y(o.still), pw, T + ph - y(o.still));
+        // souvislá vrstva, ve které vlna končí
+        const deep = (i: number, k: number) => s.brk[i][k] > 0 && Math.abs(s.z[k] - s.layer[i]) < 2000;
+        for (const [i, k] of largest(deep, s.dist.length, nz, 1)) {
+            // nad vrstvou, ať se nekryje s popiskem stropu
+            let up = k;
+            for (let m = k; m < nz && s.z[m] < s.layer[i] + 3000; m++) {
+                up = s.brk[i][m] > 0 ? m : up;
+            }
+            labels.unshift(['Breaking layer', x(s.dist[i]), y(s.z[up]) - 12, BREAK]);
         }
-        ctx.strokeStyle = 'rgba(25,25,25,0.7)';
-        ctx.lineWidth = 1;
-        ctx.setLineDash([1, 3]);
-        ctx.beginPath();
-        ctx.moveTo(L, r);
-        ctx.lineTo(L + pw, r);
-        ctx.stroke();
-        ctx.setLineDash([]);
+        if (s.tropopause < o.zMax - 300) {
+            const t = y(s.tropopause);
+            ctx.strokeStyle = 'rgba(25,25,25,0.6)';
+            ctx.lineWidth = 1;
+            ctx.setLineDash([1, 3]);
+            ctx.beginPath();
+            ctx.moveTo(L, t);
+            ctx.lineTo(L + pw, t);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            labels.push(['Tropopause', L + pw - 36, t, '#4a4a46']);
+        }
+        ctx.restore();
     }
 
     const notes: string[] = [];
-    if (o.zMax > 14000 && !o.plain) {
+    if (o.zMax > 20000 && !o.plain) {
         notes.push('Above 13 km: indicative only');
     }
     // vrstva nad daty modelu
@@ -488,18 +497,7 @@ export function drawSection(cv: HTMLCanvasElement, s: Section, o: SectionOptions
     ctx.fillStyle = '#5a4430';
     ctx.fill();
     if (!o.plain) {
-        // bílý podklad ve zvláštním průchodu, aby mezi sloupci nevznikaly mezery
-        for (const base of [true, false]) {
-            s.dist.forEach((d, i) => {
-                if (s.rotor[i] > 0.5) {
-                    ctx.fillStyle = base ? '#ffffff' : s.rotor[i] > 1 ? ROTOR_STRONG : ROTOR;
-                    ctx.fillRect(x(d) - cw / 2, y(s.elev[i]) - (base ? 8.5 : 7), cw + 0.7, base ? 8.5 : 5.5);
-                }
-            });
-        }
-    }
-    if (!o.plain) {
-        // strop vlny v barvách mapy, s bílým lemem
+        // strop vlny v barvách mapy, s bílým lemem, pod ukazatelem s tmavým
         for (const base of [true, false]) {
             ctx.lineCap = 'round';
             for (let i = 1; i < s.dist.length; i++) {
@@ -507,14 +505,30 @@ export function drawSection(cv: HTMLCanvasElement, s: Section, o: SectionOptions
                 if (a !== a || b !== b) {
                     continue;
                 }
-                ctx.strokeStyle = base ? '#ffffff' : css(altColor((a + b) / 2));
-                ctx.lineWidth = base ? 7 : 4;
+                ctx.strokeStyle = base ? (o.hot ? '#191919' : '#ffffff') : css(altColor((a + b) / 2));
+                ctx.lineWidth = (base ? 7 : 4) + (o.hot ? 1.5 : 0);
                 ctx.beginPath();
-                ctx.moveTo(x(s.dist[i - 1]), y(a));
-                ctx.lineTo(x(s.dist[i]), y(b));
+                ctx.moveTo(x(s.dist[i - 1]), yt(a));
+                ctx.lineTo(x(s.dist[i]), yt(b));
                 ctx.stroke();
             }
             ctx.lineCap = 'butt';
+        }
+        // popisek u nejdelšího souvislého kusu
+        let run: [number, number] = [0, 0];
+        for (let i = 0, from = 0; i <= s.dist.length; i++) {
+            if (i === s.dist.length || s.top[i] !== s.top[i]) {
+                if (i - from > run[1] - run[0]) {
+                    run = [from, i];
+                }
+                from = i + 1;
+            }
+        }
+        if (run[1] - run[0] > 2) {
+            const i = Math.floor((run[0] + run[1]) / 2);
+            const edge = s.top[i] >= o.zMax - 400;
+            const py = yt(s.top[i]);
+            labels.unshift([edge ? `Wave top ${o.zMax / 1000} km or higher` : 'Wave top', x(s.dist[i]), py + (py < T + 30 ? 23 : py < T + 45 ? 14 : -13), '#191919']);
         }
     }
     // zvolená výška a bod
@@ -548,20 +562,6 @@ export function drawSection(cv: HTMLCanvasElement, s: Section, o: SectionOptions
             }
         }
         notes.unshift(o.wind);
-        if (o.still > o.zMin + 200 && y(o.zMin) - y(o.still) > 14) {
-            // popisek patří do nejširšího údolí
-            let best = 0;
-            s.elev.forEach((e, i) => (best = e < s.elev[best] ? i : best));
-            tag('Stagnant valley air', x(s.dist[best]), y((o.still + Math.max(o.zMin, s.elev[best])) / 2), '#33454f');
-        }
-        // poznámka u té strany, kde nekoliduje s popiskem mraku
-        const busy = labels.some(([, px, py]) => px < L + 240 && Math.abs(py - y(o.ridge) + 9) < 16);
-        const below = 'Below ridge height: indicative only';
-        if (busy && pw < 390) {
-            notes.push(below);
-        } else {
-            tag(below, busy ? L + pw : L + 5, y(o.ridge) - 9, '#33332f', 'left');
-        }
     }
     notes.filter(Boolean).forEach((t, i) => tag(t, L + 5, T + 9 + i * 15, '#191919', 'left'));
     ctx.restore();
@@ -570,7 +570,7 @@ export function drawSection(cv: HTMLCanvasElement, s: Section, o: SectionOptions
     ctx.font = '11px sans-serif';
     ctx.textAlign = 'right';
     ctx.textBaseline = 'middle';
-    const every = o.zMax > 14000 ? 5000 : 2000;
+    const every = o.zMax > 20000 ? 5000 : 2000;
     for (let z = Math.ceil(o.zMin / every) * every; z <= o.zMax; z += every) {
         ctx.fillText(`${z / 1000} km`, L - 4, Math.min(T + ph - 5, Math.max(T + 5, y(z))));
     }

@@ -1,6 +1,7 @@
-<div class="plugin__mobile-header">{title}</div>
+<svelte:window on:click={outside} />
+<div class="plugin__mobile-header">≋ {title}</div>
 <section class="plugin__content">
-    <div class="plugin__title plugin__title--chevron-back" on:click={() => bcast.emit('rqstOpen', 'menu')}>{title}</div>
+    <div class="plugin__title plugin__title--chevron-back" on:click={() => bcast.emit('rqstOpen', 'menu')}>≋ {title}</div>
 
     <div class="hv-tabs" role="tablist">
         {#each TABS as [id, label]}
@@ -39,7 +40,10 @@
         <input type="checkbox" bind:checked={high} on:change={applyHigh} /> Extend height to 30 km
     </label>
     <p class="hv-small">
-        Takes about twice as long. The data above 13 km come from Open-Meteo, so the position of the area is sent there.
+        Takes about twice as long. Normally the calculation reaches 16 km.
+    </p>
+    <p class="hv-small">
+        Data above 13 km always come from Open-Meteo, so the position of the area is sent there with every calculation.
     </p>
     <div class="hv-row">
         <label>
@@ -107,13 +111,10 @@
                     <div>{#each SHAPE_TICKS as t}<span>{t}</span>{/each}</div>
                 </div>
                 <span>m</span>
-            {:else if layer === 'rotor'}
-                <b style="background:{ROTOR_STRONG};border:1px solid #fff"></b> possible rotor
-                <b style="background:{ROTOR};border:1px solid #fff"></b> strong slowdown of the wind
             {:else}
                 <div class="hv-alt">
-                    <i style="background:{altLegend(meta.high ? CEILING_HIGH : CEILING)}"></i>
-                    <div>{#each meta.high ? ['0', '5', '10', '15', '20', '25', '30 km'] : ['0', '3.25', '6.5', '9.75', '13 km'] as t}<span>{t}</span>{/each}</div>
+                    <i style="background:{altLegend(scene.top)}"></i>
+                    <div>{#each topTicks(scene.top) as t}<span>{t}</span>{/each}</div>
                 </div>
                 {#if layer === 'top'}<b style="background:{SINKING}"></b> Sinking air{/if}
             {/if}
@@ -142,17 +143,28 @@
 
         <h3>Cross-section along the wind</h3>
         <div class="hv-section" bind:clientWidth={width}>
-            <canvas bind:this={canvas} on:mousemove={hover} on:click={hover} on:mouseleave={() => (tip = '')}></canvas>
-            <div class="hv-tip">{tip || (phone ? 'Tap the cross-section to see values.' : 'Move the mouse over the cross-section to see values.')}</div>
+            <canvas bind:this={canvas} on:mousemove={hover} on:click={hover} on:mouseleave={leave}></canvas>
+            {#if bubble}
+                <div class="hv-bubble" role="status" style="top:{bubble.y}px;{bubble.right ? 'right' : 'left'}:{bubble.x}px">
+                    <b>{bubble.title}</b>
+                    {#each bubble.lines as l}<span>{l}</span>{/each}
+                </div>
+            {/if}
+            <div class="hv-tip">{#if tip}{tip}{:else}ⓘ {phone ? 'Tap' : 'Point at'} the picture for more info{/if}</div>
         </div>
+        {#if beyond}
+            <div class="hv-note hv-beyond" role="status">
+                The wave reaches 16 km or higher. Its real top is above this picture.
+                <button on:click={goHigh}>Show up to 30 km</button>
+            </div>
+        {/if}
         <label class="hv-check">
             <input type="checkbox" bind:checked={trueRatio} on:change={redraw} /> True aspect ratio
         </label>
         <p class="hv-hint">
             {trueRatio ? 'Vertical and horizontal scales are the same.' : `The vertical scale is stretched about ${Math.round(stretch)}×, real waves are flatter.`}
-            Orange rises, grey sinks. The short thick lines are the wave top in the colours of the map.{showWave ? ' Blue is wave cloud.' : ''} Violet is wave
-            breaking. A black strip along the ground is a possible rotor, dark grey a strong slowdown of the wind. The thin lines
-            are streamlines, the arrows show where the air flows.
+            Orange rises, grey sinks. The thick coloured line is the wave top in the colours of the map.{showWave ? ' Blue is wave cloud.' : ''} Violet is wave
+            breaking. The dotted line is the tropopause. The thin lines are streamlines, the arrows show where the air flows. Nothing is drawn below ridge height.
         </p>
 
         <h3>What it means</h3>
@@ -162,12 +174,6 @@
                 Wind around the ridges ({Math.round(diag.ridge)} m): <b>{Math.round(diag.wind.speed * 3.6)} km/h</b>
                 from the {side(diag.wind.dir)} ({Math.round(diag.wind.dir)}°){diag.wind.speed < 7 ? '. Rather weak for a pronounced wave.' : '.'}
             </li>
-            {#if scene.ref - scene.valley >= 100}
-                <li>
-                    About {round100(scene.ref - scene.valley)} m of air in the valleys is probably stagnant. The wind flows only over
-                    the upper part of the mountains, so the wave is weaker than their full height would suggest.
-                </li>
-            {/if}
             <li>Strongest rising air in the area: <b>{num(diag.maxW)} m/s</b> at {round100(diag.maxAlt)} m.</li>
             {#if diag.maxW >= 0.3}
                 <li>
@@ -179,20 +185,15 @@
             {/if}
             {#each clouds as c}<li>{c}</li>{/each}
             {#if diag.breakAlt === diag.breakAlt}
-                <li class="hv-warn">
-                    From about {round100(diag.breakAlt)} m the wave is probably breaking in places. Expect severe
-                    turbulence there and a weaker wave above.
+                <li>
+                    From about {round100(diag.breakAlt)} m the wave is probably breaking in places, much like a wave at sea.
+                    Above that it continues weaker.
                 </li>
             {/if}
-            {#if diag.nonlin > 1 && scene.ref - scene.valley < 100}
-                <li class="hv-warn">
-                    Some of the air may flow around the mountains (NH/U = {num(diag.nonlin)}). The calculation is less
-                    reliable here.
-                </li>
-            {/if}
-            {#if diag.rotorShare > 0.002}
-                <li class="hv-warn">
-                    Slowed or even reversed flow is expected near the ground behind the ridges, so turbulent rotors are possible.
+            {#if diag.nonlin > 1}
+                <li>
+                    Some of the air may flow around the mountains instead of over them (NH/U = {num(diag.nonlin)}). The
+                    calculation is less reliable here.
                 </li>
             {/if}
             {#if scene.prof.topData < scene.top - 100}
@@ -286,9 +287,9 @@
     import config from './pluginConfig';
     import Help from './Help.svelte';
     import {
-        amplitudes, bilinear, breakAt, breakMap, buildScene, CEILING, CEILING_HIGH, CLOUD_KIND, cloudLayers, cloudMap,
-        correlation, crossSection, diagnose, inner, localProfile, outLevels, ridgeHeight, shapeMap, soundingWeights, strength, topMap, wMap,
-        type AltitudeMap, type Diagnostics, type Scene, type Section,
+        amplitudes, atCeiling, bilinear, breakAt, breakMap, buildScene, CEILING, CEILING_HIGH, CEILING_WINDY, CLOUD_KIND, cloudLayers, cloudMap,
+        correlation, crossSection, diagnose, inner, localProfile, outLevels, ridgeHeight, shapeMap, soundingWeights, strength, SWAY, topMap, topReason, wMap,
+        type AltitudeMap, type Diagnostics, type Scene, type Section, type TopReason,
     } from './analysis';
     import { buildKml } from './kml';
     import { d2At, fetchHigh, fetchIconD2 } from './openmeteo';
@@ -297,7 +298,7 @@
         type Profile, type SoundingLevel,
     } from './profile';
     import {
-        altLegend, drawMap, drawSection, EXTREME_LIFT, EXTREME_SINK, FRAME, ROTOR, ROTOR_STRONG, SHAPE_STOPS, shapeLegend, SINKING, W_MAX, W_STOPS, wLegend,
+        altLegend, drawMap, drawSection, EXTREME_LIFT, EXTREME_SINK, FRAME, SHAPE_STOPS, shapeLegend, SINKING, W_MAX, W_STOPS, wLegend,
         type MapLayer, type SectionView,
     } from './render';
     import { solveWaves, type SolveOptions, type SolveStats, type WaveField } from './solver';
@@ -331,16 +332,15 @@
         ['gfs', 'GFS (world)'],
     ] as const;
     const LAYERS = [
-        ['top', 'Wave top'], ['shape', 'Wave shape'], ['w', 'Rising and sinking air'], ['break', 'Wave breaking'], ['rotor', 'Rotor'],
+        ['top', 'Wave top'], ['shape', 'Wave shape'], ['w', 'Rising and sinking air'], ['break', 'Wave breaking'],
     ] as const;
     type Tab = (typeof TABS)[number][0];
     type LayerId = (typeof LAYERS)[number][0];
     const LAYER_HINT: Record<LayerId, string> = {
-        top: 'The colour is the altitude where the wave weakens to half of its greatest strength. The stripes show where the air rises at the chosen altitude, grey where it sinks.',
+        top: `The colour is the highest altitude where the wave still moves the air up and down by at least ${SWAY} m. The stripes show where the air rises at the chosen altitude, grey where it sinks.`,
         shape: 'How much the air at the chosen altitude is raised or lowered against the area average.',
         w: 'Vertical air speed at the chosen altitude.',
         break: 'The colour is the lowest altitude where the wave is probably breaking.',
-        rotor: 'Slowed or reversed flow near the ground behind the ridges.',
     };
 
     type Model = (typeof MODELS)[number][0];
@@ -404,7 +404,13 @@
     let checks: Partial<Record<RealModel, Sounding>> = {};
     /** čas, pro který se počítá */
     let when = 0;
-    let highCache: { key: string; data: SoundingLevel[][] } | null = null;
+    let highCache: Record<string, SoundingLevel[][]> = {};
+    /** ukazatel je na čáře stropu */
+    let hot = false;
+    /** vysvětlivka u čáry stropu */
+    let bubble: { x: number; y: number; right: boolean; title: string; lines: string[] } | null = null;
+    /** vlna sahá nad obrázek a dá se přepnout do 30 km */
+    let beyond = false;
     let hourly = false;
     let scene: Scene | null = null;
     let sceneGrid: Grid | null = null;
@@ -589,6 +595,11 @@
         }
     }
 
+    function goHigh() {
+        high = true;
+        applyHigh();
+    }
+
     function applyClouds() {
         remember('waveclouds', showWave ? '1' : '0');
         redraw();
@@ -692,7 +703,7 @@
             const a = (wind.dir * Math.PI) / 180;
             upwind = [Math.sin(a), -Math.cos(a)];
             sources = {};
-            highCache = null;
+            highCache = {};
             active = auto ? (first === d2c ? 'iconD2' : 'ecmwf') : (model as RealModel);
             const mid = place(OFFSETS[0]);
             const [src, ec, al, d2m] = await Promise.all([
@@ -728,7 +739,8 @@
             }
             const times = (s.places.find(Boolean) as Sounding).d.ts;
             hourly = times.length > 1 && times[1] - times[0] < 5.4e6;
-            altMin = Math.ceil(valley / 100) * 100;
+            altMin = Math.ceil(ridge / 100) * 100;
+            alt = Math.max(alt, altMin);
             if (moved) {
                 pointLL = { lat, lon };
                 scene = null;
@@ -789,15 +801,18 @@
             throw new Error('The model provided no altitude data for this time. Choose another time or model.');
         }
         let levels = got.map(v => v.l);
+        // horní vzduch je potřeba i v běžném výpočtu, bez něj končí ve 13 km
         let tall = high;
-        if (high) {
+        let top = high ? CEILING_HIGH : CEILING;
+        {
             const key = `${elevKey}/${active}/${when}/${got.length}`;
-            if (highCache?.key !== key) {
+            if (!highCache[key]) {
                 const t = begin('Downloading data above 13 km');
                 try {
-                    highCache = { key, data: await fetchHigh(got.map(v => place(v.off)), when) };
+                    highCache[key] = await fetchHigh(got.map(v => place(v.off)), when);
                 } catch {
                     tall = false;
+                    top = CEILING_WINDY;
                     notice = 'Data above 13 km are not available for this place or time, so the calculation ends at 13 km.';
                 }
                 finish(t);
@@ -805,8 +820,8 @@
                     throw new Cancelled();
                 }
             }
-            if (tall && highCache) {
-                const extra = highCache.data;
+            const extra = highCache[key];
+            if (extra) {
                 levels = levels.map((l, i) => extendSounding(l, extra[i]));
             }
         }
@@ -819,8 +834,8 @@
         const { until, next } = got[0].s;
         return {
             profs: got.map((_, i) => buildProfile(levels[i], ref, nz)), offs: got.map(v => v.off), ref, nz,
-            top: tall ? CEILING_HIGH : CEILING, want: count,
-            label: (when >= until ? `${next} (continues ${modelName(active)})` : modelName(active)) + (tall ? ' + GFS' : ''),
+            top, want: count,
+            label: (when >= until ? `${next} (continues ${modelName(active)})` : modelName(active)) + (top > CEILING_WINDY ? ' + GFS' : ''),
         };
     }
 
@@ -842,6 +857,7 @@
         for (let p = 0; p < profs.length; p++) {
             field = await solveWaves(h, n, dx, profs[p], levels, {
                 ...physics(),
+                withRotor: false,
                 weight: profs.length > 1 ? weights[p] : undefined,
                 into: field,
                 tick: pacer(t, alive, from + p * part, from + (p + 1) * part),
@@ -1197,11 +1213,9 @@
         hasBreak = brk.some(v => v > 0);
         let L_: MapLayer;
         if (layer === 'top') {
-            L_ = { kind: 'top', data: tops, w: wMap(s, alt), show: s.show };
+            L_ = { kind: 'top', data: tops, w: wMap(s, alt), show: s.show, crown: s.crown };
         } else if (layer === 'shape') {
             L_ = { kind: 'field', data: shape, shape: true, brk };
-        } else if (layer === 'rotor') {
-            L_ = { kind: 'rotor', data: s.rotor };
         } else if (layer === 'break') {
             L_ = { kind: 'height', data: breakMap(s) };
         } else {
@@ -1214,14 +1228,10 @@
             if (diag.breakAlt !== diag.breakAlt) {
                 empty = 'The calculation shows no wave breaking here at this time.';
             }
-        } else if (alt < s.ref && layer !== 'rotor') {
-            empty = `At ${alt} m the air in the valleys is probably stagnant. Choose a higher altitude.`;
         } else if (L_.kind === 'top' && tops.every(v => v !== v)) {
-            empty = `At ${alt} m the air does not rise faster than ${s.show} m/s anywhere.${calm}`;
+            empty = `At ${alt} m the wave is too weak to be shown.${calm}`;
         } else if (L_.kind === 'field' && diag.maxW < 0.3) {
             empty = `There is almost no wave here at this time.${calm}`;
-        } else if (L_.kind === 'rotor' && L_.data.every(v => v <= 0.5)) {
-            empty = 'The calculation shows no rotor here at this time.';
         }
 
         const cl = showWave ? cloudMap(s) : null;
@@ -1251,7 +1261,12 @@
         sectionDir = ridgeWind(prof, s.valley, s.ridge).dir;
         const full = 45 * (s.dx * s.n > 300000 ? 3 : 1);
         const half = trueRatio ? ((s.top - sectionBottom(s)) / 1000) * ((Math.max(200, width) - 44) / (sectionHeight(s) - 36)) * 0.5 : full;
-        section = crossSection(s, point[0], point[1], sectionDir, Math.min(full, half), tops);
+        section = crossSection(s, point[0], point[1], sectionDir, Math.min(full, half));
+        bubble = null;
+        hot = false;
+        tip = '';
+        const reach = section.top.filter(v => v >= s.top - 1.5 * s.lz).length;
+        beyond = s.top === CEILING && (atCeiling(s) > 0.1 || reach > 0.1 * section.top.length);
         const sec = section;
         const where = (over: (v: number) => boolean) => {
             let seen = false;
@@ -1292,11 +1307,11 @@
         clouds = !showWave ? [] : cloudLayers(s, q)
             .filter(c => c[0] < s.top)
             .map(c => `${CLOUD_NAME[c[2]]} at the point, about ${round100(c[0])} to ${round100(c[1])} m.`);
-        pointText = describePoint(s, tops);
+        pointText = describePoint(s);
 
         table = [];
         const gap = s.top > CEILING ? 1000 : 500;
-        for (let z = Math.ceil((s.ref + 1) / gap) * gap; z <= s.top; z += gap) {
+        for (let z = Math.ceil(s.ridge / gap) * gap; z <= s.top; z += gap) {
             const k = Math.min(s.nl - 1.001, (z - s.ref) / s.lz);
             const k0 = Math.floor(k);
             const w0 = bilinear(s.w[k0], s.n, point[0], point[1]);
@@ -1313,7 +1328,7 @@
     const CLOUD_NAME = ['', 'Possible lenticular cloud', 'Probable lenticular cloud', 'Cap cloud', 'Possible nacreous cloud'];
 
     /** Strop a síla vlny ve zvoleném bodě. */
-    function describePoint(s: Scene, tops: AltitudeMap): string {
+    function describePoint(s: Scene): string {
         const [x, y] = [Math.round(point[0]), Math.round(point[1])];
         const q = Math.min(s.n - 1, Math.max(0, y)) * s.n + Math.min(s.n - 1, Math.max(0, x));
         let up = 0;
@@ -1326,16 +1341,48 @@
             }
         });
         const best = up >= 0.1 ? `strongest rising air above it ${num(up)} m/s at ${round100(at)} m` : 'almost no rising air above it';
-        const top = tops[q];
-        return top === top ? `At the point: wave top ${num(top / 1000)} km, ${best}.`
-            : `At the point: the air is not rising at ${alt} m, ${best}.`;
+        const c = s.crown[q];
+        if (c !== c) {
+            return `At the point: the wave is too weak for a wave top, ${best}.`;
+        }
+        const why = topReason(s, q % s.n, Math.floor(q / s.n));
+        return why === 'edge' ? `At the point: wave top ${s.top / 1000} km or higher, the calculation ends there; ${best}.`
+            : `At the point: wave top ${num(c / 1000)} km, ${REASON[why]}; ${best}.`;
+    }
+    const REASON: Record<Exclude<TopReason, 'edge'>, string> = {
+        cloud: 'raised to the top of the wave cloud', layer: 'the wave ends in a breaking layer', breaks: 'the wave breaks here',
+        wind: 'the wind drops or turns here', fades: 'the wave weakens gradually',
+    };
+
+    /** Vysvětlivka stropu: podle čeho je tu určený. */
+    function explainTop(s: Scene, c: number, why: TopReason): { title: string; lines: string[] } {
+        const rule = `The highest altitude where the wave still moves the air up and down by at least ${SWAY} m.`;
+        if (why === 'edge') {
+            return {
+                title: `Wave top ${s.top / 1000} km or higher`,
+                lines: [`At ${s.top / 1000} km the wave still moves the air up and down by at least ${SWAY} m.`, 'The calculation ends there, so the real top is not known.'],
+            };
+        }
+        const title = `Wave top ${num(c / 1000)} km`;
+        if (why === 'cloud') {
+            return { title, lines: [`Raised to the top of the ${c > 15000 ? 'nacreous' : 'lenticular'} cloud. The wave top never lies below a cloud the wave has made.`] };
+        }
+        if (why === 'layer') {
+            return { title, lines: ['The wave overturns here in a wide layer and loses at least a third of its strength.', 'The air above may still sway, but only as a weak rest of the wave.'] };
+        }
+        return { title, lines: [rule, `Why it ends here: ${REASON[why].replace(/ here$/, '')}.`] };
     }
 
+    const topTicks = (top: number) => {
+        const step = top > 20000 ? 5 : top > 14000 ? 4 : 3.25;
+        return Array.from({ length: Math.round(top / 1000 / step) + 1 }, (_, i) => `${i * step}${(i + 1) * step * 1000 > top ? ' km' : ''}`);
+    };
+
     const sectionBottom = (s: Scene) => Math.max(0, s.valley - 200);
-    const sectionHeight = (s: Scene) => (s.top > CEILING ? 400 : 300);
+    const sectionHeight = (s: Scene) => (s.top > CEILING ? 400 : 330);
     const sectionOpts = (s: Scene) => ({
-        width, height: sectionHeight(s), zMin: sectionBottom(s), zMax: s.top, alt, clouds: showWave,
-        topData: s.prof.topData, ridge: s.ridge, still: s.ref - s.valley >= 100 ? s.ref : 0,
+        width, hot, height: sectionHeight(s), zMin: sectionBottom(s), zMax: s.top, alt, clouds: showWave,
+        topData: s.prof.topData, ridge: s.ridge,
         wind: diag ? `Wind from ${SIDES[Math.round(diag.wind.dir / 45) % 8]} (${Math.round(diag.wind.dir)}°), ${Math.round(diag.wind.speed * 3.6)} km/h at ridge height` : '',
     });
 
@@ -1353,17 +1400,66 @@
         }
     }
 
+    /** Rozsvítí nebo zhasne čáru stropu. */
+    function light(on: boolean) {
+        if (hot !== on) {
+            hot = on;
+            paintSection();
+        }
+    }
+
+    function leave() {
+        tip = '';
+        bubble = null;
+        light(false);
+    }
+
+    /** Na telefonu se vysvětlivka zavře klepnutím kamkoli mimo řez. */
+    function outside(e: MouseEvent) {
+        if (bubble && e.target !== canvas) {
+            leave();
+        }
+    }
+
+    /** Je ukazatel u čáry stropu? Zásah je širší než čára, na telefonu víc. */
+    function onTop(e: MouseEvent): boolean {
+        if (!section || !view || !scene) {
+            return false;
+        }
+        const s = section;
+        const at = ((view.dAt(e.offsetX) - s.dist[0]) / (s.dist[s.dist.length - 1] - s.dist[0])) * (s.dist.length - 1);
+        const i = Math.round(at);
+        const c = s.top[i];
+        if (!(c > 0) || Math.abs(view.topAt(c) - e.offsetY) > (phone ? 16 : 9)) {
+            return false;
+        }
+        const [x, y] = s.cells[i];
+        const right = e.offsetX > width / 2;
+        const py = view.topAt(c);
+        bubble = {
+            ...explainTop(scene, c, topReason(scene, Math.round(x), Math.round(y))),
+            x: right ? Math.max(0, width - e.offsetX - 20) : Math.max(0, e.offsetX - 20), right, y: py + 16,
+        };
+        return true;
+    }
+
     function hover(e: MouseEvent) {
         if (!section || !view) {
             return;
         }
+        const found = onTop(e);
+        if (!found) {
+            bubble = null;
+        }
+        light(found);
         const d = view.dAt(e.offsetX);
         const z = view.zAt(e.offsetY);
         const s = section;
         const i = Math.round(((d - s.dist[0]) / (s.dist[s.dist.length - 1] - s.dist[0])) * (s.dist.length - 1));
         const k = Math.round((z - s.z[0]) / (s.z[1] - s.z[0]));
-        if (i >= 0 && i < s.dist.length && z >= s.elev[i] && z < s.z[0] - (s.z[1] - s.z[0]) / 2) {
-            tip = `${Math.round(z / 10) * 10} m · probably stagnant valley air`;
+        // pod úrovní hřebenů se hodnoty neukazují
+        if (scene && z < scene.ridge && !(i >= 0 && z < s.elev[i])) {
+            tip = '';
             return;
         }
         if (i < 0 || i >= s.dist.length || k < 0 || k >= s.z.length) {
@@ -1454,7 +1550,7 @@
         if (!scene || !sceneGrid) {
             return;
         }
-        const kml = buildKml(scene, sceneGrid, scene.show, `Mountain waves ${fmt(sceneTs)}`);
+        const kml = buildKml(scene, sceneGrid, scene.show, `Mountain gravity waves ${fmt(sceneTs)}`);
         const href = URL.createObjectURL(new Blob([kml], { type: 'application/vnd.google-earth.kml+xml' }));
         const a = document.createElement('a');
         a.href = href;
@@ -1516,12 +1612,21 @@
         display: flex; gap: 8px; align-items: flex-start; font-size: 12px; line-height: 1.5; margin: 6px 0;
         b { flex: none; width: 14px; height: 14px; margin-top: 2px; border-radius: 3px; }
     }
-    .hv-section { width: 100%; }
+    .hv-section { width: 100%; position: relative; }
+    .hv-bubble {
+        position: absolute; z-index: 2; max-width: 250px; padding: 8px 10px; border-radius: 4px; pointer-events: none;
+        background: #191919; color: #fff; font-size: 12px; line-height: 1.45; box-shadow: 0 1px 6px rgba(0, 0, 0, 0.45);
+        b, span { display: block; }
+        span { margin-top: 4px; }
+    }
+    .hv-beyond button {
+        display: block; margin-top: 8px; padding: 6px 10px; border: 1px solid #fff; border-radius: 4px;
+        background: #fff; color: #191919; font: inherit; cursor: pointer;
+    }
     canvas { display: block; border-radius: 4px; cursor: crosshair; }
     .hv-tip { font-size: 12px; min-height: 18px; margin-top: 4px; font-variant-numeric: tabular-nums; }
     .hv-text { font-size: 13px; line-height: 1.55; margin: 4px 0 8px; }
     ul { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.55; }
-    .hv-warn { font-weight: bold; }
     .hv-bars {
         display: flex; align-items: flex-end; gap: 1px; height: 68px;
         button {

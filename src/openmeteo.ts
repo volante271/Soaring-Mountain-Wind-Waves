@@ -73,7 +73,7 @@ export async function fetchHigh(points: { lat: number; lon: number }[], ts: numb
         `?latitude=${points.map(p => p.lat.toFixed(2)).join(',')}&longitude=${points.map(p => p.lon.toFixed(2)).join(',')}` +
         `&hourly=${vars.join(',')}&models=gfs_global&wind_speed_unit=ms&timeformat=unixtime&start_hour=${hour}&end_hour=${hour}`;
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 15000);
+    const timer = setTimeout(() => ctrl.abort(), 10000);
     try {
         const res = await fetch(url, { signal: ctrl.signal });
         const body = await res.json();

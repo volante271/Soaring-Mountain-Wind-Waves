@@ -1,5 +1,5 @@
 import { solveWaves } from '../src/solver';
-import { buildScene, CEILING_HIGH, cloudLayers, crossSection, outLevels, soundingWeights, topMap, wMap } from '../src/analysis';
+import { buildScene, CEILING_HIGH, cloudLayers, crossSection, outLevels, soundingWeights, SWAY, topMap, topReason, wMap } from '../src/analysis';
 import { buildProfile, extendSounding, moisten, monotone, NZ, NZ_HIGH, DZ, stagnantDepth, stratoFrost, type Profile } from '../src/profile';
 (async () => {
 let bad = 0;
@@ -119,17 +119,30 @@ const one = [new Float32Array(n * n).fill(1)];
     let B: any; for (const w of W) B = await solveWaves(h0, m, dx, p, [10, 20], { weight: w, into: B });
     ok('5 stejných sondáží = 1', Math.max(...A.w[1].map((v, q) => Math.abs(v - B.w[1][q]))), 0, 1e-3);
 }
-// 10) strop vlny: v pruhu, nad zvolenou výškou, nejvýš po horní okraj; prudký pokles stability ho sníží
+// 10) strop vlny: známá výchylka; nikdy pod lenticularis; zachycená vlna končí níž; nulový vítr nahoře = 'wind'
 {
     const dx = 700, h = ridge(dx, 6000, 500, 'x');
-    const run = async (N: (z: number) => number) => { const p = prof(() => 16, N); return buildScene(h.map(q => q), [p], one, await solveWaves(h, n, dx, p, outLevels(0, DZ)), 10); };
-    const S = await run(() => 0.011), M = topMap(S, 3000), w = wMap(S, 3000);
-    ok('strop jen kde vzduch stoupá', M.every((v, q) => v !== v || (w[q] >= 0.39 && v >= 3000 && v <= 13000)) ? 1 : 0, 1, 0);
+    const run = async (N: (z: number) => number, U: (z: number) => number = () => 16, cloudAt = 0) => { const p = prof(U, N); if (cloudAt) p.spread = Float64Array.from({ length: NZ }, (_, k) => (Math.abs(k * DZ - cloudAt) < 500 ? 0.75 : 12)); return buildScene(h.map(q => q), [p], one, await solveWaves(h, n, dx, p, outLevels(0, DZ)), 10); };
+    const S = await run(() => 0.011), w = wMap(S, 3000), M = topMap(S, 3000);
+    ok('strop jen kde vzduch stoupá', M.every((v, q) => v !== v || (w[q] >= 0.39 && v <= 16000)) ? 1 : 0, 1, 0);
+    // strop v bodě souhlasí s výchylkou spočtenou zvlášť
+    const q0 = 128 * n + 128, amp = (k: number) => { let a = -1e9, b = 1e9; for (let y = -11; y <= 11; y++) for (let x = -11; x <= 11; x++) { const v = S.eta[k][q0 + y * n + x]; a = Math.max(a, v); b = Math.min(b, v); } return (a - b) / 2; };
+    let hi = 0; for (let k = 0; k < S.nl; k++) if (k * DZ >= S.ridge && k * DZ <= 16000 && amp(k) >= SWAY && (!hi || k * DZ - hi <= 2000)) hi = k * DZ;
+    ok('strop = nejvyšší místo s výchylkou 150 m', S.crown[q0], hi, 700);
     const med = (T: Float32Array) => { const v = Array.from(T).filter(x => x === x).sort((a, b) => a - b); return v[v.length >> 1]; };
-    // zachycená vlna slábne nad stabilní vrstvou, volně se šířící ne
-    const low = med(topMap(await run(z => (z < 3900 ? 0.02 : 0.004)), 3000));
-    console.log('strop volné vlny', med(M).toFixed(0), 'zachycené', low.toFixed(0));
-    ok('zachycená vlna končí níž', low < med(M) - 1500 ? 1 : 0, 1, 0);
+    // úzký hřeben: pod slabě stabilním vzduchem je vlna zachycená a s výškou slábne
+    const thin = ridge(dx, 2500, 400, 'x'), narrow = async (N: (z: number) => number) => { const p = prof(() => 20, N); return med((await buildScene(thin.map(q => q), [p], one, await solveWaves(thin, n, dx, p, outLevels(0, DZ)), 10)).crown); };
+    const low = await narrow(z => (z < 3900 ? 0.018 : 0.006)), high = await narrow(() => 0.013);
+    console.log('strop volné vlny', high.toFixed(0), 'zachycené', low.toFixed(0));
+    ok('zachycená vlna končí níž', low < high - 1500 ? 1 : 0, 1, 0);
+    const W = await run(() => 0.011, z => (z < 6000 ? 16 : Math.max(0.5, 16 - (z - 6000) / 150)));
+    console.log('vítr končí v 8,4 km, strop', med(W.crown).toFixed(0), topReason(W, 128, 128));
+    ok('vlna nepřekročí výšku, kde vítr skončí', med(W.crown) > 5000 && med(W.crown) < 8800 ? 1 : 0, 1, 0);
+    // mrak ve výšce, kde je výchylka už slabší
+    const C = await run(z => (z < 3900 ? 0.02 : 0.004), () => 16, 6500); let above = 0, cells = 0;
+    for (let j = 60; j < 196; j++) for (let i = 60; i < 196; i++) for (let k = 0; k < C.nl; k++) if (C.cloud[k][j * n + i] === 2) { cells++; if (k * DZ > (C.crown[j * n + i] || 0) + 700) above++; }
+    ok('lenticularis v testu existuje', cells > 50 ? 1 : 0, 1, 0);
+    ok(`lenticularis nad stropem (z ${cells} políček)`, cells ? above / cells : 0, 0, 0.02);
 }
 // 11) mrak má spodní i horní hranici
 {

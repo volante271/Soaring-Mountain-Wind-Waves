@@ -28,7 +28,7 @@ export function buildKml(s: Scene, g: Grid, threshold: number, title: string): s
     };
     const step = s.n > 300 ? 4 : 2;
     const folders: string[] = [];
-    for (let alt = Math.ceil((s.ref + 500) / 1000) * 1000; alt <= s.top; alt += s.top > 14000 && alt >= 13000 ? 2000 : 1000) {
+    for (let alt = Math.ceil(s.ridge / 1000) * 1000; alt <= s.top; alt += s.top > 14000 && alt >= 13000 ? 2000 : 1000) {
         const w = wMap(s, alt);
         const polys: string[] = [];
         for (let j = a; j < b; j += step) {

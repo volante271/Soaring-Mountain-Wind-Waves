@@ -2,10 +2,10 @@ import type { ExternalPluginConfig } from '@windy/interfaces';
 
 const config: ExternalPluginConfig = {
     name: 'windy-plugin-horske-vlny',
-    version: '0.4.0',
-    icon: '🏔️',
-    title: 'Mountain Waves',
-    description: 'Lee waves over mountains: how high they reach, their shape, cross-section, wave clouds, breaking and rotors.',
+    version: '0.6.0',
+    icon: '≋',
+    title: 'Mountain Gravity Waves',
+    description: 'Gravity waves over mountains: how high they reach, their shape, cross-section, wave clouds and breaking.',
     author: 'Pavla Vrbová',
     repository: 'https://github.com/volante271/Soaring-Mountain-Wind-Waves',
     desktopUI: 'rhpane',

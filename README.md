@@ -1,4 +1,4 @@
-# Mountain Waves (Horské vlny) pro Windy.com
+# Mountain Gravity Waves (Horské vlny) pro Windy.com
 
 Rozhraní pluginu je od verze 0.3.0 v angličtině.
 
@@ -24,20 +24,21 @@ Plugin je nastavený jako soukromý (`private: true`). Každé další vydání 
 ## Jak počítá
 
 - Terén: Terrain Tiles (Mapzen, AWS Open Data), síť 256 × 256 po 700 m, jemnější výpočet 512 × 512 po 350 m. Zobrazuje se vnitřních asi 130 km. Dlouhé vlny: síť 2,1 km, asi 390 km.
-- Atmosféra: ICON-D2, kde a kdy má data, jinak ECMWF. Pět míst (jemnější výpočet a dlouhé vlny devět) posunutých proti větru, výsledky se plynule propojují. Nad 13 km GFS přes Open-Meteo.com.
+- Atmosféra: ICON-D2, kde a kdy má data, jinak ECMWF. Pět míst (jemnější výpočet a dlouhé vlny devět) posunutých proti větru, výsledky se plynule propojují. Nad 13 km GFS přes Open-Meteo.com, v běžném výpočtu do 16 km, v rozšířeném do 30 km.
 - Vlny: 3D lineární nehydrostatický model se stáčením větru a proměnnou stabilitou, řešený Fourierovou metodou. U dlouhých vln i otáčení Země.
 - Stojící vzduch v údolích: odhad podle Shepparda, vítr přetéká jen horní část hor.
 - Přízemní tření podle členitosti terénu.
 - Vlhkost: v nasyceném vzduchu nižší stabilita.
 - Lámání: strmost vlny se omezí na 0,85, výš jde jen zeslabená vlna.
-- Strop vlny: výška, kde vlna po opravě na hustotu vzduchu zeslábne na polovinu své největší síly.
+- Strop vlny: nejvyšší místo, kam od hřebenů souvisle sahá pohyb vzduchu aspoň ±150 m (`SWAY` v `src/analysis.ts`; pravidlo z verze 0.4.0 vrátí `TOP_RULE = 'half'`). Nikdy neleží pod vypočteným lenticularis.
+- Pod úrovní hřebenů se výsledky nezobrazují.
 - Mraky: jen vlnové (cap cloud, lenticularis, perleťové).
 - Kontrola: ECMWF a ALADIN, svislá rychlost ICON-D2 přes Open-Meteo.com (CC BY 4.0, zdarma jen pro nekomerční použití).
 
 ## Omezení
 
 - Výpočet nebyl ověřen měřením, jen proti analytickým řešením.
-- Lámání, blokování a rotory jsou jen přibližné. Při NH/U > 1 je výsledek méně spolehlivý.
+- Lámání a blokování jsou jen přibližné. Při NH/U > 1 je výsledek méně spolehlivý.
 - Nezahrnuje termiku, srážky ani brízy a nevidí fronty uvnitř oblasti.
 - Tento nástroj nesmí být použit jako podklad k vyhodnocení bezpečnosti jakéhokoli letu.
 
@@ -46,11 +47,11 @@ Plugin je nastavený jako soukromý (`private: true`). Každé další vydání 
 | Soubor | Obsah |
 |---|---|
 | `src/solver.ts`, `src/fft.ts` | vlnový model |
-| `src/profile.ts` | sondáž → svislý profil, vlhkost, opadání |
+| `src/profile.ts` | sondáž → svislý profil, vlhkost, stojící vzduch |
 | `src/terrain.ts` | terén a souřadnice |
-| `src/analysis.ts` | skutečné výšky, lámání, mraky, dostup, řez |
+| `src/analysis.ts` | skutečné výšky, lámání, mraky, strop vlny, řez |
 | `src/render.ts`, `src/kml.ts` | mapa, řez, export |
-| `src/openmeteo.ts` | data ICON-D2 |
+| `src/openmeteo.ts` | data ICON-D2 a GFS nad 13 km |
 | `src/plugin.svelte`, `src/Help.svelte` | rozhraní a nápověda |
 
 Zvýraznění skvrn na barevném podkladu: `HIGHLIGHT` v `src/render.ts`.

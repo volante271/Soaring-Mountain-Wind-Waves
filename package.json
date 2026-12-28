@@ -1,7 +1,7 @@
 {
     "name": "windy-plugin-horske-vlny",
-    "version": "0.4.0",
-    "description": "Mountain waves for Windy.com",
+    "version": "0.6.0",
+    "description": "Mountain Gravity Waves for Windy.com",
     "main": "dist/plugin.min.js",
     "type": "module",
     "scripts": {

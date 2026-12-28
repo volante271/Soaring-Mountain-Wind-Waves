@@ -39,7 +39,7 @@ export interface Profile {
 }
 
 export const DZ = 200;
-/** 22 km nad okolím: nad stropem 13 km zbývá místo pro tlumicí vrstvu */
+/** 22 km nad okolím: nad stropem 16 km zbývá místo pro tlumicí vrstvu */
 export const NZ = 111;
 /** 44 km nad okolím pro režim do 30 km */
 export const NZ_HIGH = 221;
