@@ -1,7 +1,7 @@
 {
     "name": "windy-plugin-horske-vlny",
-    "version": "0.2.0",
-    "description": "Horské závětrné vlny pro Windy.com",
+    "version": "0.4.0",
+    "description": "Mountain waves for Windy.com",
     "main": "dist/plugin.min.js",
     "type": "module",
     "scripts": {

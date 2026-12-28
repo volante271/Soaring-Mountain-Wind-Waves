@@ -1,6 +1,6 @@
 import { solveWaves } from '../src/solver';
-import { buildScene, climbFrom, climbMap, cloudLayers, crossSection, outLevels, soundingWeights } from '../src/analysis';
-import { buildProfile, NZ, DZ, densityRatio, sinkAt, type Profile } from '../src/profile';
+import { buildScene, CEILING_HIGH, cloudLayers, crossSection, outLevels, soundingWeights, topMap, wMap } from '../src/analysis';
+import { buildProfile, extendSounding, moisten, monotone, NZ, NZ_HIGH, DZ, stagnantDepth, stratoFrost, type Profile } from '../src/profile';
 (async () => {
 let bad = 0;
 const ok = (name: string, got: number, want: number, tol: number) => {
@@ -100,10 +100,6 @@ const one = [new Float32Array(n * n).fill(1)];
     const mx = (a: Float32Array) => a.reduce((x, y) => Math.max(x, Math.abs(y)), 0);
     ok('mírný kopec: síla vlny beze změny', mx(S.w[20]) / mx(raw), 1, 0.12);
 }
-// 7) opadání podle hustoty (MSA: 0,413 v 9 km → 0,3813; 13 km → 0,2168)
-ok('hustota 9 km', densityRatio(9000), 0.3813, 0.001);
-ok('hustota 13 km', densityRatio(13000), 0.2168, 0.001);
-ok('opadání 0,8 m/s ve 13 km', sinkAt(0.8, 13000), 1.72, 0.01);
 // 8) přízemní tření zeslabí vzdálené zachycené vlny
 {
     const dx = 700, p = prof(() => 20, z => (z < 3900 ? 0.018 : 0.006)), h = ridge(dx, 2500, 300, 'x');
@@ -123,18 +119,17 @@ ok('opadání 0,8 m/s ve 13 km', sinkAt(0.8, 13000), 1.72, 0.01);
     let B: any; for (const w of W) B = await solveWaves(h0, m, dx, p, [10, 20], { weight: w, into: B });
     ok('5 stejných sondáží = 1', Math.max(...A.w[1].map((v, q) => Math.abs(v - B.w[1][q]))), 0, 1e-3);
 }
-// 10) stoupání: vlna se naklání proti větru a dráha ji sleduje; výš než svisle, vyšší opadání = níž
+// 10) strop vlny: v pruhu, nad zvolenou výškou, nejvýš po horní okraj; prudký pokles stability ho sníží
 {
-    const dx = 700, h = ridge(dx, 6000, 500, 'x'), p = prof(() => 16, () => 0.01);
-    const S = await buildScene(h.map(q => q), [p], one, await solveWaves(h, n, dx, p, outLevels(0, DZ)), 10);
-    const sec = S.w[Math.round(4000 / DZ)]; let b = 100; for (let i = 90; i < 170; i++) if (sec[128 * n + i] > sec[128 * n + b]) b = i;
-    console.log('w v 2,5 km', sec[128*n+b].toFixed(2), 'sloupec', b, Array.from({length:20},(_,k)=>S.w[k*2+6][128*n+b].toFixed(2)).join(' '));
-    const lo = climbFrom(S, b, 128, 4000, 0.5), hi = climbFrom(S, b, 128, 4000, 0.8);
-    console.log('dostup', lo?.top, lo?.end, 'posun', lo && lo.path[lo.path.length - 1][0] - b, '| opadání 0,8:', hi?.top);
-    ok('dráha jde proti větru', lo && lo.path[lo.path.length - 1][0] < b ? 1 : 0, 1, 0);
-    ok('větší opadání nevynese výš', (hi?.top ?? 0) <= (lo?.top ?? 0) ? 1 : 0, 1, 0);
-    const M = climbMap(S, 4000, 0.5).top[128 * n + b];
-    ok('mapa a bod se shodují', M, lo?.top ?? 0, 1);
+    const dx = 700, h = ridge(dx, 6000, 500, 'x');
+    const run = async (N: (z: number) => number) => { const p = prof(() => 16, N); return buildScene(h.map(q => q), [p], one, await solveWaves(h, n, dx, p, outLevels(0, DZ)), 10); };
+    const S = await run(() => 0.011), M = topMap(S, 3000), w = wMap(S, 3000);
+    ok('strop jen kde vzduch stoupá', M.every((v, q) => v !== v || (w[q] >= 0.39 && v >= 3000 && v <= 13000)) ? 1 : 0, 1, 0);
+    const med = (T: Float32Array) => { const v = Array.from(T).filter(x => x === x).sort((a, b) => a - b); return v[v.length >> 1]; };
+    // zachycená vlna slábne nad stabilní vrstvou, volně se šířící ne
+    const low = med(topMap(await run(z => (z < 3900 ? 0.02 : 0.004)), 3000));
+    console.log('strop volné vlny', med(M).toFixed(0), 'zachycené', low.toFixed(0));
+    ok('zachycená vlna končí níž', low < med(M) - 1500 ? 1 : 0, 1, 0);
 }
 // 11) mrak má spodní i horní hranici
 {
@@ -145,6 +140,73 @@ ok('opadání 0,8 m/s ve 13 km', sinkAt(0.8, 13000), 1.72, 0.01);
     console.log('mrak', JSON.stringify(best));
     ok('mrak existuje a nahoře končí pod 7 km', best.length && best[best.length - 1][1] < 7000 ? 1 : 0, 1, 0);
     ok('řez má sloupce', crossSection(S, 128, 128, 270).dist.length, 181, 60);
+}
+// 12) vlhkost: suchý vzduch beze změny, nasycený slabší stabilita, ale nikdy pod plně vlhkou
+{
+    const P = [900, 800, 700, 600, 500, 400, 300, 200], G = [1000, 1950, 3000, 4200, 5550, 7150, 9100, 11750], T = [3, -2, -8, -15, -23, -34, -48, -58];
+    const mk = (s: number) => buildProfile(P.map((p, i) => ({ p, gh: G[i], temp: 273.15 + T[i], dew: 273.15 + T[i] - s, wind: 20, dir: 270 })), 500);
+    const A = new Float64Array(NZ).fill(300), at = (p: Profile) => p.n2[12], dry = mk(12), sat = mk(0.1), near = mk(1.5);
+    ok('suchý vzduch: stabilita beze změny', at(moisten(dry, A)) / at(dry), 1, 1e-9);
+    const f = (at(near) - at(moisten(near, A))) / (at(near) - near.wet![12]);
+    ok('1,5 °C pod nasycením, kmit 300 m: podíl v mraku', f, Math.acos(1.5 / 0.008 / 300) / Math.PI, 0.02);
+    const g = (at(sat) - at(moisten(sat, A))) / (at(sat) - sat.wet![12]);
+    ok('hustý mrak: podíl v mraku mezi 0,5 a 1', g, 0.68, 0.06);
+}
+// 13) otáčení Země: svislé vlnové číslo m² = K²(N² − σ²)/(σ² − f²)
+{
+    const dx = 2100, K = (2 * Math.PI) / ((n * dx) / 2), U = 10, N = 0.02, h = new Float32Array(n * n);
+    for (let q = 0; q < n * n; q++) h[q] = 100 * Math.cos(K * (q % n) * dx);
+    for (const f of [0, 1.2e-4]) {
+        const p = prof(() => U, () => N);
+        const F = await solveWaves(h, n, dx, p, [0, 5], { friction: 1e-6, surface: false, coriolis: f, withRotor: false });
+        const ph = F.w.map(w => { let a = 0, b = 0; for (let i = 0; i < n; i++) { a += w[i] * Math.cos(K * i * dx); b += w[i] * Math.sin(K * i * dx); } return Math.atan2(b, a); });
+        let d = ph[0] - ph[1]; while (d < 0) d += 2 * Math.PI; while (d > 2 * Math.PI) d -= 2 * Math.PI;
+        const s = K * U, m = K * Math.sqrt((N * N - s * s) / (s * s - f * f));
+        let want = (m * 1000) % (2 * Math.PI);
+        ok(`svislý posun fáze na 1 km, f = ${f}`, Math.min(d, 2 * Math.PI - d), Math.min(want, 2 * Math.PI - want), 0.02);
+    }
+}
+// 14) do 30 km: hydrostatická vlna podle Queneyho i se zesílením řídnoucím vzduchem, bez odrazu shora
+{
+    const dx = 1000, a = 10000, U = 20, N = 0.02, l = N / U, z30 = Array.from({ length: NZ_HIGH }, (_, i) => i * DZ), F_ = (g: (z: number) => number) => Float64Array.from(z30, g);
+    const p: Profile = { ref: 0, dz: DZ, nz: NZ_HIGH, u: F_(() => U), v: F_(() => 0), uzz: F_(() => 0), vzz: F_(() => 0), n2: F_(() => N * N), temp: F_(() => 220), spread: F_(() => 10), topData: 31000, thin: F_(z => Math.exp(z / 13000)) };
+    const F = await solveWaves(ridge(dx, a, 50, 'x'), n, dx, p, [75, 100, 125, 145], { friction: 1e-5, surface: false, withRotor: false });
+    F.levels.forEach((k, o) => {
+        const z = k * DZ, g = Math.exp(z / 13000); let e = 0, m = 0;
+        const mean = F.eta[o].reduce((s, q) => s + q, 0) / (n * n);
+        for (let i = 88; i < 168; i++) {
+            const x = (i - n / 2) * dx, w = ((50 * a * (a * Math.cos(l * z) - x * Math.sin(l * z))) / (x * x + a * a)) * g;
+            e = Math.max(e, Math.abs(F.eta[o][128 * n + i] - mean - w + ((50 * Math.PI * a) / (n * dx)) * Math.cos(l * z) * g)); m = Math.max(m, Math.abs(w));
+        }
+        ok(`Queney do 30 km, z=${z / 1000} km, chyba/amplituda (amplituda ${m.toFixed(0)} m)`, e / m, 0, 0.25);
+    });
+    // celý řetězec do 30 km: konečné hodnoty, růst zastaví lámání
+    const h = ridge(700, 5000, 900, 'x'), L = outLevels(0, DZ, 2, CEILING_HIGH);
+    const S = await buildScene(h.map(q => q), [p], one, await solveWaves(h, n, 700, p, L), 10, { top: CEILING_HIGH });
+    const mx = S.w.map(w => w.reduce((x, y) => Math.max(x, Math.abs(y)), 0));
+    console.log('max |w| po 4 km', mx.filter((_, i) => i % 10 === 0).map(x => x.toFixed(1)).join(' '), '| lámání', S.brk.filter((_, i) => i % 10 === 0).map(b => (b.some(v => v) ? 1 : 0)).join(''));
+    ok('do 30 km konečné', mx.every(Number.isFinite) && Math.max(...mx) < 60 ? 1 : 0, 1, 0);
+}
+// 15) stojící vzduch: ½U² = N²(H−h)²/2 → h = H − U/N
+{
+    const p = prof(() => 6, () => 0.012);
+    ok('stojící vzduch, U = 6, N = 0,012, H = 1200', stagnantDepth(p, 1200), 700, 15);
+    ok('silný vítr: nic nestojí', stagnantDepth(prof(() => 20, () => 0.012), 1200), 0, 0);
+    ok('slabý vítr: nejvýš 85 %', stagnantDepth(prof(() => 1, () => 0.015), 1200), 1020, 1);
+}
+// 16) navázání dat nad 13 km, jinový bod a hladká křivka
+{
+    const lo = [[500, 5500, -20, 20], [300, 9100, -45, 30], [150, 13200, -58, 34]].map(([p, gh, t, w]) => ({ p, gh, temp: 273.15 + t, dew: 210, wind: w, dir: 270 }));
+    const hi = [[150, 13500, -54, 30], [100, 16000, -61, 25], [50, 20300, -69, 15], [10, 29600, -78, 51]].map(([p, gh, t, w]) => ({ p, gh, temp: 273.15 + t, dew: 200, wind: w, dir: 270 }));
+    const e = extendSounding(lo, hi);
+    ok('hladiny rostou', e.every((l, i) => !i || l.gh > e[i - 1].gh) && e.length === 6 ? 1 : 0, 1, 0);
+    ok('nahoře platí vyšší model', e[5].wind, 51, 0.5);
+    ok('jinový bod ve 30 hPa [°C]', stratoFrost(30) - 273.15, -87.7, 1);
+    const p = buildProfile(e, 500, NZ_HIGH);
+    ok('profil do 30 km', p.n2.every(x => x > 0 && x < 2e-3) && p.nz === NZ_HIGH ? 1 : 0, 1, 0);
+    ok('zesílení ve 29 km', p.thin![145], 6.2, 0.2);
+    const g = monotone([0, 1, 2, 3], [0, 0, 5, 5]); let bad2 = 0; for (let q = 0; q <= 3; q += 0.05) if (g(q) < -1e-9 || g(q) > 5 + 1e-9) bad2++;
+    ok('křivka nepřekmitne', bad2, 0, 0);
 }
 console.log(bad ? `NEPROŠLO: ${bad}` : 'vše v pořádku');
 process.exit(bad ? 1 : 0);
