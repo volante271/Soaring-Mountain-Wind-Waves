@@ -19,7 +19,7 @@ Plugin počítá závětrné vlny nad horami přímo v prohlížeči: z terénu 
 2. Na <https://api.windy.com/keys> vytvořte klíč typu Windy Plugins a uložte ho v repozitáři jako secret `WINDY_API_KEY`.
 3. Spusťte Actions → `publish-plugin`. Instalační adresa je na konci logu.
 
-Plugin je nastavený jako soukromý (`private: true`). Každé další vydání potřebuje vyšší `version`.
+Plugin je od verze 1.0.0 veřejný (`private: false`). Každé další vydání potřebuje vyšší `version`.
 
 ## Jak počítá
 
@@ -27,13 +27,14 @@ Plugin je nastavený jako soukromý (`private: true`). Každé další vydání 
 - Atmosféra: ICON-D2, kde a kdy má data, jinak ECMWF. Pět míst (jemnější výpočet a dlouhé vlny devět) posunutých proti větru, výsledky se plynule propojují. Nad 13 km GFS přes Open-Meteo.com, v běžném výpočtu do 16 km, v rozšířeném do 30 km.
 - Vlny: 3D lineární nehydrostatický model se stáčením větru a proměnnou stabilitou, řešený Fourierovou metodou. U dlouhých vln i otáčení Země.
 - Stojící vzduch v údolích: odhad podle Shepparda, vítr přetéká jen horní část hor.
+- Vítr pod 60 % výšky hor se bere z této úrovně (`SHELTER` v `src/profile.ts`), slabý vítr v údolí jinak stáčel pruhy.
 - Přízemní tření podle členitosti terénu.
 - Vlhkost: v nasyceném vzduchu nižší stabilita.
 - Lámání: strmost vlny se omezí na 0,85, výš jde jen zeslabená vlna.
 - Strop vlny: nejvyšší místo, kam od hřebenů souvisle sahá pohyb vzduchu aspoň ±150 m (`SWAY` v `src/analysis.ts`; pravidlo z verze 0.4.0 vrátí `TOP_RULE = 'half'`). Nikdy neleží pod vypočteným lenticularis.
 - Pod úrovní hřebenů se výsledky nezobrazují.
 - Mraky: jen vlnové (cap cloud, lenticularis, perleťové).
-- Kontrola: ECMWF a ALADIN, svislá rychlost ICON-D2 přes Open-Meteo.com (CC BY 4.0, zdarma jen pro nekomerční použití).
+- Kontrola: ECMWF a ALADIN. Upozornění, když se sondáže neshodnou ve směru pruhů. Open-Meteo.com: CC BY 4.0, zdarma jen pro nekomerční použití.
 
 ## Omezení
 

@@ -29,6 +29,8 @@ export interface SolveStats {
     rms: number;
     /** převládající vlnová délka [km] */
     lambda: number;
+    /** převládající směr pruhů, 0–180° od severu; NaN = žádný */
+    crests: number;
 }
 
 export interface SolveOptions {
@@ -119,6 +121,9 @@ export async function solveWaves(
     const eps = new Float64Array(nz);
     let e0sum = 0;
     let k0sum = 0;
+    // směr a opačný směr jsou tentýž pruh, proto se průměruje dvojnásobný úhel
+    let c2 = 0;
+    let s2 = 0;
     const kLam = levels.reduce((b, l, i) => (Math.abs(l * dz - 3000) < Math.abs(levels[b] * dz - 3000) ? i : b), 0);
     const dk = (2 * Math.PI) / (n * dx);
     const thin = Float64Array.from({ length: nz }, (_, k) => prof.thin?.[k] ?? Math.exp((k * dz) / (2 * H_RHO)));
@@ -266,6 +271,8 @@ export async function solveWaves(
                     const E = spec[p] ** 2 + spec[p + 1] ** 2;
                     e0sum += E;
                     k0sum += E * K;
+                    c2 += (E * (l * l - k * k)) / K2;
+                    s2 += (-2 * E * k * l) / K2;
                 }
             }
             for (let o = 0; o < rotLv.length; o++) {
@@ -377,5 +384,8 @@ export async function solveWaves(
         }
         add(out.rotor, rot);
     }
-    return { ...out, rms: Math.sqrt(sq / Math.max(1, cnt)), lambda: k0sum > 0 ? (2 * Math.PI * e0sum) / k0sum / 1000 : 0 };
+    return {
+        ...out, rms: Math.sqrt(sq / Math.max(1, cnt)), lambda: k0sum > 0 ? (2 * Math.PI * e0sum) / k0sum / 1000 : 0,
+        crests: e0sum > 0 ? (((Math.atan2(s2, c2) * 90) / Math.PI + 90) % 180 + 180) % 180 : NaN,
+    };
 }

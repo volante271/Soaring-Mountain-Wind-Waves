@@ -11,7 +11,8 @@
     <ol>
         <li>Click on mountains in the map. The plugin downloads terrain and weather data and draws the waves.</li>
         <li>In <b>Development over time</b>, click a high bar. That is when the wave should be strongest.</li>
-        <li>Use the <b>Altitude</b> slider to choose the height shown on the map.</li>
+        <li>The map first shows <b>Wave top</b>: all waves at once, coloured by how high they reach.</li>
+        <li>In the layers Wave shape and Rising and sinking air, use the <b>Altitude</b> slider to choose the height shown on the map.</li>
         <li>Click an interesting place inside the pink frame. The cross-section moves there.</li>
         <li>Look at the cross-section: it shows the wave from the side, from the ground up to 16 or 30 km. Point at it or tap it for details.</li>
     </ol>
@@ -27,7 +28,7 @@
             changes across the region or when higher mountains enter the frame.
         </li>
     </ul>
-    <p>If the inside of the frame is almost empty, there is no significant wave at the chosen time and altitude.</p>
+    <p>If the inside of the frame is almost empty, there is no significant wave at the chosen time or altitude.</p>
 
     <p><b>Short waves or long waves</b></p>
     <p>
@@ -105,7 +106,7 @@
             <tr><td>Where wave clouds may form</td><td>Show wave clouds</td></tr>
             <tr><td>How the wave changes during the day</td><td>Development over time</td></tr>
             <tr><td>Where the wave overturns</td><td>Wave breaking</td></tr>
-            <tr><td>What another model says</td><td>Confidence, Compare with ICON-D2</td></tr>
+            <tr><td>What another model says</td><td>Confidence</td></tr>
             <tr><td>Exact values at one place</td><td>Table of values at the point</td></tr>
             <tr><td>Which calculation is on the map</td><td>The line starting with Shown</td></tr>
         </tbody>
@@ -117,8 +118,9 @@
     <ul>
         <li>
             <b>Wave top:</b> the colour is the highest altitude where the wave still moves the air up and down by at least
-            150 m. The coloured stripes show where the air rises at the chosen altitude, grey where it sinks. The colour says
-            nothing about how strong the wave is. Colours can change within a few kilometres. Read them as an approximate
+            150 m. Every wave is cut at the height of its own top, so all waves are visible at once and the Altitude slider is not
+            used. The stripes are coloured where the air rises at that height and grey where it sinks. Waves lean against the wind with height, so the
+            stripes may lie a little upwind of those lower down. The colour says nothing about how strong the wave is. Colours can change within a few kilometres. Read them as an approximate
             height, not an exact one. More in the chapter How the wave top is determined.
         </li>
         <li>
@@ -229,6 +231,10 @@
             plugin estimates how deep this air is and lets the wind flow only over the upper part of the mountains.
         </li>
         <li>
+            <b>Wind that makes the wave:</b> near the valley floor the wind is weak and often blows in another direction than the air crossing
+            the ridges. Below 60 % of the mountain height the plugin therefore uses the wind from that level.
+        </li>
+        <li>
             <b>Waves</b> are calculated by a linear model: it finds how the displacement of air above the terrain spreads
             upwards and downwind. It includes wind turning with height, friction near the ground, stronger in rugged
             mountains and weaker over plains, and the lower stability of air in cloud, but only for the part of each
@@ -263,7 +269,8 @@
         <li>
             <b>Hardly:</b> anything where waves break, at fronts and in thunderstorms.
         </li>
-        <li><b>Confidence</b> only says how well the input data agree. They can all be wrong in the same way.</li>
+        <li><b>Confidence</b> only says how well the input data agree. They can all be wrong in the same way.
+            It also says when the direction of the stripes is uncertain, because soundings from different places give different directions.</li>
         <li><b>The whitish top of the cross-section</b> lies above the input data and is only an estimate.</li>
         <li><b>The cross-section is stretched vertically.</b> The True aspect ratio switch shows the real slope.</li>
         <li>Thermals, precipitation and local breezes are not included, and the results have not been verified against measurements.</li>
@@ -272,25 +279,6 @@
         The Windy satellite layer is a good check: with enough humidity, waves are often visible there as parallel bands of
         cloud.
     </p>
-</details>
-
-<details>
-    <summary>Comparison with ICON-D2</summary>
-    <p>
-        ICON-D2 is a full model of the German weather service with a grid of about 2 km. It calculates vertical air motion and
-        the air in valleys itself. It captures waves shorter than about 10 km poorly or not at all. It covers
-        central Europe and the next two days. When you press the button, the position of the cross-section is sent to
-        Open-Meteo, which provides the data.
-    </p>
-    <p>
-        If the line starting with Shown says ICON-D2, both pictures come from the same input data. The comparison then checks only
-        the way the wave is calculated, not the weather itself. The independent check is in Confidence.
-    </p>
-    <p>
-        If the two pictures differ while the wind in the valleys is weak, the cause may be the still air in the valleys, whose
-        depth this plugin only estimates.
-    </p>
-    <p>In convective weather, ICON-D2 also shows updraughts in showers and thunderstorms, which are not waves.</p>
 </details>
 
 <details>
@@ -304,8 +292,7 @@
         <li><b>AMSL:</b> above mean sea level.</li>
     </ul>
     <p>
-        Weather: Windy.com (ICON-D2, ECMWF, ALADIN and others). Above 13 km: NOAA GFS via Open-Meteo.com. Comparison:
-        DWD ICON-D2 via Open-Meteo.com, CC BY 4.0. Terrain: Terrain Tiles, Mapzen, AWS Open Data. Altitude colours: tar1090 /
+        Weather: Windy.com (ICON-D2, ECMWF, ALADIN and others). Above 13 km: NOAA GFS via Open-Meteo.com, CC BY 4.0. Terrain: Terrain Tiles, Mapzen, AWS Open Data. Altitude colours: tar1090 /
         ADS-B Exchange, extended.
     </p>
 </details>

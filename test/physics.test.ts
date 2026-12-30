@@ -1,6 +1,6 @@
 import { solveWaves } from '../src/solver';
-import { buildScene, CEILING_HIGH, cloudLayers, crossSection, outLevels, soundingWeights, SWAY, topMap, topReason, wMap } from '../src/analysis';
-import { buildProfile, extendSounding, moisten, monotone, NZ, NZ_HIGH, DZ, stagnantDepth, stratoFrost, type Profile } from '../src/profile';
+import { buildScene, CEILING_HIGH, cloudLayers, crossSection, outLevels, soundingWeights, SWAY, topReason, topSlice } from '../src/analysis';
+import { buildProfile, extendSounding, moisten, monotone, NZ, NZ_HIGH, DZ, overRidges, stagnantDepth, stratoFrost, type Profile } from '../src/profile';
 (async () => {
 let bad = 0;
 const ok = (name: string, got: number, want: number, tol: number) => {
@@ -123,8 +123,11 @@ const one = [new Float32Array(n * n).fill(1)];
 {
     const dx = 700, h = ridge(dx, 6000, 500, 'x');
     const run = async (N: (z: number) => number, U: (z: number) => number = () => 16, cloudAt = 0) => { const p = prof(U, N); if (cloudAt) p.spread = Float64Array.from({ length: NZ }, (_, k) => (Math.abs(k * DZ - cloudAt) < 500 ? 0.75 : 12)); return buildScene(h.map(q => q), [p], one, await solveWaves(h, n, dx, p, outLevels(0, DZ)), 10); };
-    const S = await run(() => 0.011), w = wMap(S, 3000), M = topMap(S, 3000);
-    ok('strop jen kde vzduch stoupá', M.every((v, q) => v !== v || (w[q] >= 0.39 && v <= 16000)) ? 1 : 0, 1, 0);
+    const S = await run(() => 0.011), M = topSlice(S);
+ok('řez u stropu jen tam, kde strop je', M.swing.every((v, q) => S.crown[q] === S.crown[q] ? v === v : v === 0) ? 1 : 0, 1, 0);
+    // pruhy musí být vidět po celé ploše se stropem, i když je tam pohyb slabý
+    let shown = 0, all = 0; for (let j = 60; j < 196; j++) for (let i = 60; i < 196; i++) { const q = j * n + i; if (S.crown[q] === S.crown[q]) { all++; if (Math.abs(M.swing[q]) > 0.25) shown++; } }
+    ok('podíl plochy se stropem, kde jsou pruhy', shown / all, 0.75, 0.25);
     // strop v bodě souhlasí s výchylkou spočtenou zvlášť
     const q0 = 128 * n + 128, amp = (k: number) => { let a = -1e9, b = 1e9; for (let y = -11; y <= 11; y++) for (let x = -11; x <= 11; x++) { const v = S.eta[k][q0 + y * n + x]; a = Math.max(a, v); b = Math.min(b, v); } return (a - b) / 2; };
     let hi = 0; for (let k = 0; k < S.nl; k++) if (k * DZ >= S.ridge && k * DZ <= 16000 && amp(k) >= SWAY && (!hi || k * DZ - hi <= 2000)) hi = k * DZ;
@@ -143,6 +146,18 @@ const one = [new Float32Array(n * n).fill(1)];
     for (let j = 60; j < 196; j++) for (let i = 60; i < 196; i++) for (let k = 0; k < C.nl; k++) if (C.cloud[k][j * n + i] === 2) { cells++; if (k * DZ > (C.crown[j * n + i] || 0) + 700) above++; }
     ok('lenticularis v testu existuje', cells > 50 ? 1 : 0, 1, 0);
     ok(`lenticularis nad stropem (z ${cells} políček)`, cells ? above / cells : 0, 0, 0.02);
+}
+// 10b) vítr u dna údolí se nahradí větrem pod hřebeny, výš se nic nemění; směr pruhů
+{
+    const p = prof(z => (z < 400 ? 2 : 15), () => 0.011), o = overRidges(p, 0, 1000);
+    ok('vítr u dna', o.u[0], 15, 1e-9); ok('nad 60 % výšky hor beze změny', Math.max(...Array.from(o.u.slice(3), (x, k) => Math.abs(x - p.u[k + 3]))), 0, 1e-9);
+    ok('stojící vzduch až nad 60 %: beze změny', overRidges(p, -900, 100) === p ? 1 : 0, 1, 0);
+    for (const deg of [0, 30, 90, 150]) {
+        const h = new Float32Array(n * n), a = (deg * Math.PI) / 180, dx = 700;
+        for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const e = (i - 128) * dx, s = (j - 128) * dx, d = e * Math.cos(a) + s * Math.sin(a), l = e * Math.sin(a) - s * Math.cos(a); h[j * n + i] = 400 / (1 + (d / 3000) ** 2) * Math.exp(-((l / 40000) ** 2)); }
+        const q = prof(() => 15 * Math.cos(a), () => 0.011, -15 * Math.sin(a)), F = await solveWaves(h, n, dx, q, [10, 15]);
+        const off = Math.abs(F.crests - deg); ok(`směr pruhů za hřebenem ${deg}°`, Math.min(off, 180 - off), 0, 3);
+    }
 }
 // 11) mrak má spodní i horní hranici
 {

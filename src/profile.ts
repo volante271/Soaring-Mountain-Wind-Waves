@@ -304,6 +304,30 @@ export function meanWind(p: Profile, z0: number, z1: number): { speed: number; d
 export const ridgeWind = (p: Profile, valley: number, ridge: number) =>
     meanWind(p, valley + 0.7 * (ridge - valley), ridge + 500);
 
+/** Do jaké části výšky hor nad údolím se místo přízemního větru bere vítr z její horní hranice. */
+const SHELTER = 0.6;
+
+/**
+ * Vítr, který hory opravdu rozvlní. U dna údolí je slabý a často vane jinam než vzduch, který přes hřebeny
+ * přechází, a výpočet by podle něj stočil celou vlnu. Pod 60 % výšky hor proto platí vítr z této úrovně.
+ * Ověřeno na družicových snímcích Krušných hor, Karpat a Centrálního masivu.
+ */
+export function overRidges(p: Profile, valley: number, ridge: number): Profile {
+    const from = valley + SHELTER * (ridge - valley);
+    if (from <= p.ref) {
+        return p;
+    }
+    const lift = (a: Float64Array) => {
+        const top = sample(p, a, from);
+        return a.map((x, k) => (p.ref + k * p.dz < from ? top : x));
+    };
+    const u = lift(p.u);
+    const v = lift(p.v);
+    const bend = (a: Float64Array) =>
+        a.map((x, k) => (k < 1 || k > p.nz - 2 ? 0 : (a[k - 1] - 2 * x + a[k + 1]) / (p.dz * p.dz)));
+    return { ...p, u, v, uzz: bend(u), vzz: bend(v) };
+}
+
 /**
  * Tloušťka vzduchu [m], který v údolí stojí: jeho pohybová energie nestačí na výstup k hřebenům
  * proti stabilitě, ½U² < ∫N²(H − z)dz (Sheppard, 1956). Počítá se jen vítr ve směru hřebenového větru.

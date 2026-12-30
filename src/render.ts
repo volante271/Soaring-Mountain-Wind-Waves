@@ -107,7 +107,7 @@ export type MapLayer =
     | { kind: 'field'; data: Float32Array; shape: boolean; brk: Uint8Array }
     | { kind: 'height'; data: AltitudeMap }
     /** strop vlny; w = svislá rychlost ve zvolené výšce, show = od jaké rychlosti se kreslí */
-    | { kind: 'top'; data: AltitudeMap; w: Float32Array; show: number; crown: Float32Array };
+    | { kind: 'top'; crown: Float32Array; swing: Float32Array };
 
 /** Obrázek vnitřní části oblasti (okraje výpočtu se nezobrazují). */
 export function drawMap(layer: MapLayer, n: number, clouds: Uint8Array | null): HTMLCanvasElement {
@@ -163,17 +163,13 @@ export function drawMap(layer: MapLayer, n: number, clouds: Uint8Array | null): 
                     }
                 }
             } else if (layer.kind === 'top') {
-                const v = bilinear(layer.w, n, gx, gy);
-                const f = Math.min(1, Math.max(0, (Math.abs(v) / layer.show - 0.8) / 0.4));
-                if (v < 0 && f > 0 && layer.crown[q] === layer.crown[q]) {
-                    put(o, sinking, 155 * f);
-                } else if (v > 0 && f > 0) {
-                    // na okraji pruhu chybí hodnota některé ze sousedních buněk
-                    const smooth = bilinear(layer.data, n, gx, gy);
-                    const top = smooth === smooth ? smooth : layer.data[q];
-                    if (top === top) {
-                        put(o, altColor(top), 224 * f);
-                    }
+                const v = bilinear(layer.swing, n, gx, gy);
+                const f = Math.min(1, Math.max(0, (Math.abs(v) - 0.25) / 0.2));
+                // na okraji pruhu chybí hodnota některé ze sousedních buněk
+                const smooth = bilinear(layer.crown, n, gx, gy);
+                const top = smooth === smooth ? smooth : layer.crown[q];
+                if (top === top && f > 0) {
+                    put(o, v < 0 ? sinking : altColor(top), (v < 0 ? 155 : 224) * f);
                 }
             } else if (layer.kind === 'height') {
                 const top = layer.data;
@@ -218,7 +214,7 @@ export interface SectionOptions {
     height: number;
     zMin: number;
     zMax: number;
-    alt: number;
+    alt: number | null;
     /** nad touto výškou jsou vstupní data jen odhad */
     topData: number;
     /** kreslit vlnové mraky */
@@ -227,8 +223,6 @@ export interface SectionOptions {
     ridge: number;
     /** popis větru */
     wind: string;
-    /** jen barvy a terén, bez proudnic, mraků a lámání */
-    plain?: boolean;
     /** ukazatel je na čáře stropu */
     hot?: boolean;
 }
@@ -381,91 +375,89 @@ export function drawSection(cv: HTMLCanvasElement, s: Section, o: SectionOptions
     const yr = y(o.ridge);
     ctx.fillStyle = BLANK;
     ctx.fillRect(L, yr, pw, T + ph - yr);
-    if (!o.plain) {
-        if (o.clouds) {
-            const kind = (i: number, k: number) => s.cloud[i][k];
-            const blue = (i: number, k: number) => kind(i, k) > 0 && kind(i, k) !== CLOUD_KIND.nacreous;
-            const pearl = (i: number, k: number) => kind(i, k) === CLOUD_KIND.nacreous;
-            region((i, k) => kind(i, k) === CLOUD_KIND.possible, 'rgba(20,89,214,0.12)', null);
-            region((i, k) => blue(i, k) && kind(i, k) !== CLOUD_KIND.possible, 'rgba(20,89,214,0.26)', null);
-            region(blue, null, CLOUD, 1.2);
-            region(pearl, 'rgba(214,63,168,0.24)', NACRE, 1.2);
-            for (const [name, f, c] of [
-                ['Cap cloud', (i: number, k: number) => kind(i, k) === CLOUD_KIND.cap, CLOUD],
-                ['Lenticular', (i: number, k: number) => blue(i, k) && kind(i, k) !== CLOUD_KIND.cap, CLOUD],
-                ['Nacreous', pearl, NACRE],
-            ] as [string, (i: number, k: number) => boolean, string][]) {
-                for (const [i, k] of largest(f, s.dist.length, nz, 2)) {
-                    labels.push([name, x(s.dist[i]), y(s.z[k]), c]);
-                }
+    if (o.clouds) {
+        const kind = (i: number, k: number) => s.cloud[i][k];
+        const blue = (i: number, k: number) => kind(i, k) > 0 && kind(i, k) !== CLOUD_KIND.nacreous;
+        const pearl = (i: number, k: number) => kind(i, k) === CLOUD_KIND.nacreous;
+        region((i, k) => kind(i, k) === CLOUD_KIND.possible, 'rgba(20,89,214,0.12)', null);
+        region((i, k) => blue(i, k) && kind(i, k) !== CLOUD_KIND.possible, 'rgba(20,89,214,0.26)', null);
+        region(blue, null, CLOUD, 1.2);
+        region(pearl, 'rgba(214,63,168,0.24)', NACRE, 1.2);
+        for (const [name, f, c] of [
+            ['Cap cloud', (i: number, k: number) => kind(i, k) === CLOUD_KIND.cap, CLOUD],
+            ['Lenticular', (i: number, k: number) => blue(i, k) && kind(i, k) !== CLOUD_KIND.cap, CLOUD],
+            ['Nacreous', pearl, NACRE],
+        ] as [string, (i: number, k: number) => boolean, string][]) {
+            for (const [i, k] of largest(f, s.dist.length, nz, 2)) {
+                labels.push([name, x(s.dist[i]), y(s.z[k]), c]);
             }
         }
-        ctx.save();
-        ctx.beginPath();
-        ctx.rect(L, T, pw, yr - T);
-        ctx.clip();
-        // proudnice
-        ctx.strokeStyle = 'rgba(0,0,0,0.85)';
-        ctx.lineWidth = 1.5;
-        ctx.lineJoin = 'round';
-        const every = Math.max(1, Math.round((o.zMax - o.zMin) / 14 / lz));
-        for (let k = Math.min(1, every - 1); k < nz; k += every) {
-            ctx.beginPath();
-            s.dist.forEach((d, i) => (i ? ctx.lineTo(x(d), y(s.z[k] + s.eta[i][k])) : ctx.moveTo(x(d), y(s.z[k] + s.eta[i][k]))));
-            ctx.stroke();
-            // šipky po směru větru
-            const v = s.along[k];
-            if (Math.abs(v) > 2) {
-                for (const part of [0.22, 0.62]) {
-                    const i = Math.round(part * (s.dist.length - 1));
-                    const j = Math.min(s.dist.length - 1, i + 2);
-                    const py = y(s.z[k] + s.eta[i][k]);
-                    if (py < T + 4 || py > yr - 4 || s.z[k] + s.eta[i][k] < s.elev[i]) {
-                        continue;
-                    }
-                    const slope = Math.atan2(y(s.z[k] + s.eta[j][k]) - py, x(s.dist[j]) - x(s.dist[i]));
-                    ctx.save();
-                    ctx.translate(x(s.dist[i]), py);
-                    ctx.rotate(slope + (v < 0 ? Math.PI : 0));
-                    ctx.beginPath();
-                    ctx.moveTo(5, 0);
-                    ctx.lineTo(-4, -3.8);
-                    ctx.lineTo(-4, 3.8);
-                    ctx.closePath();
-                    ctx.fillStyle = '#000000';
-                    ctx.fill();
-                    ctx.restore();
-                }
-            }
-        }
-        region((i, k) => s.brk[i][k] > 0, 'rgba(122,31,255,0.12)', BREAK, 1.6);
-        // souvislá vrstva, ve které vlna končí
-        const deep = (i: number, k: number) => s.brk[i][k] > 0 && Math.abs(s.z[k] - s.layer[i]) < 2000;
-        for (const [i, k] of largest(deep, s.dist.length, nz, 1)) {
-            // nad vrstvou, ať se nekryje s popiskem stropu
-            let up = k;
-            for (let m = k; m < nz && s.z[m] < s.layer[i] + 3000; m++) {
-                up = s.brk[i][m] > 0 ? m : up;
-            }
-            labels.unshift(['Breaking layer', x(s.dist[i]), y(s.z[up]) - 12, BREAK]);
-        }
-        if (s.tropopause < o.zMax - 300) {
-            const t = y(s.tropopause);
-            ctx.strokeStyle = 'rgba(25,25,25,0.6)';
-            ctx.lineWidth = 1;
-            ctx.setLineDash([1, 3]);
-            ctx.beginPath();
-            ctx.moveTo(L, t);
-            ctx.lineTo(L + pw, t);
-            ctx.stroke();
-            ctx.setLineDash([]);
-            labels.push(['Tropopause', L + pw - 36, t, '#4a4a46']);
-        }
-        ctx.restore();
     }
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(L, T, pw, yr - T);
+    ctx.clip();
+    // proudnice
+    ctx.strokeStyle = 'rgba(0,0,0,0.85)';
+    ctx.lineWidth = 1.5;
+    ctx.lineJoin = 'round';
+    const apart = Math.max(1, Math.round((o.zMax - o.zMin) / 14 / lz));
+    for (let k = Math.min(1, apart - 1); k < nz; k += apart) {
+        ctx.beginPath();
+        s.dist.forEach((d, i) => (i ? ctx.lineTo(x(d), y(s.z[k] + s.eta[i][k])) : ctx.moveTo(x(d), y(s.z[k] + s.eta[i][k]))));
+        ctx.stroke();
+        // šipky po směru větru
+        const v = s.along[k];
+        if (Math.abs(v) > 2) {
+            for (const part of [0.22, 0.62]) {
+                const i = Math.round(part * (s.dist.length - 1));
+                const j = Math.min(s.dist.length - 1, i + 2);
+                const py = y(s.z[k] + s.eta[i][k]);
+                if (py < T + 4 || py > yr - 4 || s.z[k] + s.eta[i][k] < s.elev[i]) {
+                    continue;
+                }
+                const slope = Math.atan2(y(s.z[k] + s.eta[j][k]) - py, x(s.dist[j]) - x(s.dist[i]));
+                ctx.save();
+                ctx.translate(x(s.dist[i]), py);
+                ctx.rotate(slope + (v < 0 ? Math.PI : 0));
+                ctx.beginPath();
+                ctx.moveTo(5, 0);
+                ctx.lineTo(-4, -3.8);
+                ctx.lineTo(-4, 3.8);
+                ctx.closePath();
+                ctx.fillStyle = '#000000';
+                ctx.fill();
+                ctx.restore();
+            }
+        }
+    }
+    region((i, k) => s.brk[i][k] > 0, 'rgba(122,31,255,0.12)', BREAK, 1.6);
+    // souvislá vrstva, ve které vlna končí
+    const deep = (i: number, k: number) => s.brk[i][k] > 0 && Math.abs(s.z[k] - s.layer[i]) < 2000;
+    for (const [i, k] of largest(deep, s.dist.length, nz, 1)) {
+        // nad vrstvou, ať se nekryje s popiskem stropu
+        let up = k;
+        for (let m = k; m < nz && s.z[m] < s.layer[i] + 3000; m++) {
+            up = s.brk[i][m] > 0 ? m : up;
+        }
+        labels.unshift(['Breaking layer', x(s.dist[i]), y(s.z[up]) - 12, BREAK]);
+    }
+    if (s.tropopause < o.zMax - 300) {
+        const t = y(s.tropopause);
+        ctx.strokeStyle = 'rgba(25,25,25,0.6)';
+        ctx.lineWidth = 1;
+        ctx.setLineDash([1, 3]);
+        ctx.beginPath();
+        ctx.moveTo(L, t);
+        ctx.lineTo(L + pw, t);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        labels.push(['Tropopause', L + pw - 36, t, '#4a4a46']);
+    }
+    ctx.restore();
 
     const notes: string[] = [];
-    if (o.zMax > 20000 && !o.plain) {
+    if (o.zMax > 20000) {
         notes.push('Above 13 km: indicative only');
     }
     // vrstva nad daty modelu
@@ -496,48 +488,48 @@ export function drawSection(cv: HTMLCanvasElement, s: Section, o: SectionOptions
     ctx.closePath();
     ctx.fillStyle = '#5a4430';
     ctx.fill();
-    if (!o.plain) {
-        // strop vlny v barvách mapy, s bílým lemem, pod ukazatelem s tmavým
-        for (const base of [true, false]) {
-            ctx.lineCap = 'round';
-            for (let i = 1; i < s.dist.length; i++) {
-                const [a, b] = [s.top[i - 1], s.top[i]];
-                if (a !== a || b !== b) {
-                    continue;
-                }
-                ctx.strokeStyle = base ? (o.hot ? '#191919' : '#ffffff') : css(altColor((a + b) / 2));
-                ctx.lineWidth = (base ? 7 : 4) + (o.hot ? 1.5 : 0);
-                ctx.beginPath();
-                ctx.moveTo(x(s.dist[i - 1]), yt(a));
-                ctx.lineTo(x(s.dist[i]), yt(b));
-                ctx.stroke();
+    // strop vlny v barvách mapy, s bílým lemem, pod ukazatelem s tmavým
+    for (const base of [true, false]) {
+        ctx.lineCap = 'round';
+        for (let i = 1; i < s.dist.length; i++) {
+            const [a, b] = [s.top[i - 1], s.top[i]];
+            if (a !== a || b !== b) {
+                continue;
             }
-            ctx.lineCap = 'butt';
+            ctx.strokeStyle = base ? (o.hot ? '#191919' : '#ffffff') : css(altColor((a + b) / 2));
+            ctx.lineWidth = (base ? 7 : 4) + (o.hot ? 1.5 : 0);
+            ctx.beginPath();
+            ctx.moveTo(x(s.dist[i - 1]), yt(a));
+            ctx.lineTo(x(s.dist[i]), yt(b));
+            ctx.stroke();
         }
-        // popisek u nejdelšího souvislého kusu
-        let run: [number, number] = [0, 0];
-        for (let i = 0, from = 0; i <= s.dist.length; i++) {
-            if (i === s.dist.length || s.top[i] !== s.top[i]) {
-                if (i - from > run[1] - run[0]) {
-                    run = [from, i];
-                }
-                from = i + 1;
+        ctx.lineCap = 'butt';
+    }
+    // popisek u nejdelšího souvislého kusu
+    let run: [number, number] = [0, 0];
+    for (let i = 0, from = 0; i <= s.dist.length; i++) {
+        if (i === s.dist.length || s.top[i] !== s.top[i]) {
+            if (i - from > run[1] - run[0]) {
+                run = [from, i];
             }
+            from = i + 1;
         }
-        if (run[1] - run[0] > 2) {
-            const i = Math.floor((run[0] + run[1]) / 2);
-            const edge = s.top[i] >= o.zMax - 400;
-            const py = yt(s.top[i]);
-            labels.unshift([edge ? `Wave top ${o.zMax / 1000} km or higher` : 'Wave top', x(s.dist[i]), py + (py < T + 30 ? 23 : py < T + 45 ? 14 : -13), '#191919']);
-        }
+    }
+    if (run[1] - run[0] > 2) {
+        const i = Math.floor((run[0] + run[1]) / 2);
+        const edge = s.top[i] >= o.zMax - 400;
+        const py = yt(s.top[i]);
+        labels.unshift([edge ? `Wave top ${o.zMax / 1000} km or higher` : 'Wave top', x(s.dist[i]), py + (py < T + 30 ? 23 : py < T + 45 ? 14 : -13), '#191919']);
     }
     // zvolená výška a bod
     ctx.strokeStyle = '#191919';
     ctx.lineWidth = 1;
     ctx.setLineDash([5, 4]);
     ctx.beginPath();
-    ctx.moveTo(L, y(o.alt));
-    ctx.lineTo(L + pw, y(o.alt));
+    if (o.alt !== null) {
+        ctx.moveTo(L, y(o.alt));
+        ctx.lineTo(L + pw, y(o.alt));
+    }
     ctx.moveTo(x(0), T);
     ctx.lineTo(x(0), T + ph);
     ctx.stroke();
@@ -553,16 +545,14 @@ export function drawSection(cv: HTMLCanvasElement, s: Section, o: SectionOptions
         ctx.textBaseline = 'middle';
         ctx.fillText(text, left, py + 0.5);
     };
-    if (!o.plain) {
-        const taken: [number, number][] = [];
-        for (const [text, px, py, color] of labels) {
-            if (!taken.some(([a, b]) => Math.abs(a - px) < 70 && Math.abs(b - py) < 15)) {
-                tag(text, px, Math.min(T + ph - 8, Math.max(T + 8, py)), color);
-                taken.push([px, py]);
-            }
+    const taken: [number, number][] = [];
+    for (const [text, px, py, color] of labels) {
+        if (!taken.some(([a, b]) => Math.abs(a - px) < 70 && Math.abs(b - py) < 15)) {
+            tag(text, px, Math.min(T + ph - 8, Math.max(T + 8, py)), color);
+            taken.push([px, py]);
         }
-        notes.unshift(o.wind);
     }
+    notes.unshift(o.wind);
     notes.filter(Boolean).forEach((t, i) => tag(t, L + 5, T + 9 + i * 15, '#191919', 'left'));
     ctx.restore();
 

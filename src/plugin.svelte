@@ -55,8 +55,8 @@
     </div>
     <div class="hv-row">
         <label>
-            Altitude: <b>{alt} m AMSL</b>
-            <input type="range" min={altMin} max={high ? CEILING_HIGH : CEILING} step="100" bind:value={alt} on:input={redrawSoon} />
+            Altitude: <b>{usesAlt ? `${alt} m AMSL` : 'Not used in this layer'}</b>
+            <input disabled={!usesAlt} type="range" min={altMin} max={high ? CEILING_HIGH : CEILING} step="100" bind:value={alt} on:input={redrawSoon} />
         </label>
     </div>
 
@@ -133,7 +133,6 @@
         {/if}
         <p class="hv-hint">
             {LAYER_HINT[layer]}
-            {#if layer === 'top'}Air moving slower than {scene.show} m/s is left uncoloured.{/if}
             {#if layer === 'w' || layer === 'shape'}Uncoloured places inside the frame are close to zero or below the terrain.{/if}
             {#if onMap.wave}Blue outline: possible wave cloud somewhere above the place.{/if}
             {#if onMap.nacre}Pink outline: possible nacreous cloud above 15 km.{/if}
@@ -230,20 +229,6 @@
             <p class="hv-hint">Not calculated yet.</p>
         {/if}
 
-        <h3>Comparison with ICON-D2</h3>
-        {#if d2}
-            <canvas bind:this={canvas2}></canvas>
-            <p class="hv-text">{d2.text}</p>
-            <p class="hv-hint">Same section, colours and time. Data: DWD via Open-Meteo.com, CC BY 4.0. ICON-D2 does not capture waves shorter than about 10 km.</p>
-        {:else}
-            <p class="hv-hint">
-                Vertical air motion along the section, calculated by the ICON-D2 weather model itself. When this plugin also uses
-                ICON-D2 as its input, the comparison is not independent. The position of the section is sent to Open-Meteo.
-            </p>
-            {#if d2Error}<p class="hv-note">{d2Error}</p>{/if}
-            <button class="button" on:click={compareD2} disabled={!!task}>Compare with ICON-D2</button>
-        {/if}
-
         <details>
             <summary>Table of values at the point</summary>
             <table>
@@ -288,13 +273,13 @@
     import Help from './Help.svelte';
     import {
         amplitudes, atCeiling, bilinear, breakAt, breakMap, buildScene, CEILING, CEILING_HIGH, CEILING_WINDY, CLOUD_KIND, cloudLayers, cloudMap,
-        correlation, crossSection, diagnose, inner, localProfile, outLevels, ridgeHeight, shapeMap, soundingWeights, strength, SWAY, topMap, topReason, wMap,
-        type AltitudeMap, type Diagnostics, type Scene, type Section, type TopReason,
+        correlation, crossSection, diagnose, inner, localProfile, outLevels, ridgeHeight, shapeMap, soundingWeights, strength, SWAY, topReason, topSlice, wMap,
+        type Diagnostics, type Scene, type Section, type TopReason,
     } from './analysis';
     import { buildKml } from './kml';
-    import { d2At, fetchHigh, fetchIconD2 } from './openmeteo';
+    import { fetchHigh } from './openmeteo';
     import {
-        blendProfiles, buildProfile, DZ, extendSounding, moisten, NZ, NZ_HIGH, parseSounding, ridgeWind, sample, stagnantDepth, windAt,
+        blendProfiles, buildProfile, DZ, extendSounding, moisten, NZ, NZ_HIGH, overRidges, parseSounding, ridgeWind, sample, stagnantDepth, windAt,
         type Profile, type SoundingLevel,
     } from './profile';
     import {
@@ -315,6 +300,8 @@
     /** vzdálenost krajních sondáží od prostřední a šířka jejich vlivu, v buňkách */
     const SPREAD = 60;
     const REACH = 40;
+    /** O kolik stupňů se smí směr pruhů mezi sondážemi lišit, než na to plugin upozorní. */
+    const TWIST = 25;
     const W_TICKS = [...W_STOPS.slice(1).reverse().map(v => `−${v}`), ...W_STOPS.map(String)];
     const SHAPE_TICKS = [...SHAPE_STOPS.slice(2).reverse().map(v => `−${v}`), 0, ...SHAPE_STOPS.slice(2)];
     const CHECK_LEVELS = [10, 15, 20, 25, 30];
@@ -334,10 +321,12 @@
     const LAYERS = [
         ['top', 'Wave top'], ['shape', 'Wave shape'], ['w', 'Rising and sinking air'], ['break', 'Wave breaking'],
     ] as const;
+    /** posuvník výšky mění jen tyto vrstvy */
+    $: usesAlt = layer === 'w' || layer === 'shape';
     type Tab = (typeof TABS)[number][0];
     type LayerId = (typeof LAYERS)[number][0];
     const LAYER_HINT: Record<LayerId, string> = {
-        top: `The colour is the highest altitude where the wave still moves the air up and down by at least ${SWAY} m. The stripes show where the air rises at the chosen altitude, grey where it sinks.`,
+        top: `The colour is the highest altitude where the wave still moves the air up and down by at least ${SWAY} m. All waves are shown at once, each cut at its own top: coloured where the air rises there, grey where it sinks.`,
         shape: 'How much the air at the chosen altitude is raised or lowered against the area average.',
         w: 'Vertical air speed at the chosen altitude.',
         break: 'The colour is the lowest altitude where the wave is probably breaking.',
@@ -420,7 +409,6 @@
     let sectionDir = 270;
     let view: SectionView | null = null;
     let canvas: HTMLCanvasElement;
-    let canvas2: HTMLCanvasElement;
     let width = 0;
     let trueRatio = false;
     let stretch = 1;
@@ -440,8 +428,6 @@
     /** kde se vyskytuje rychlost mimo stupnici, prázdné = nikde */
     let extremeLift = '';
     let extremeSink = '';
-    let d2: { section: Section; text: string } | null = null;
-    let d2Error = '';
     const phone = window.innerWidth < 800 || (window.innerWidth < 1100 && !!window.matchMedia?.('(pointer: coarse)').matches);
 
     let job = 0;
@@ -555,9 +541,6 @@
     $: fineSeconds = Math.ceil((unit * 4.6 * 9.6 * (high ? 2 : 1) * 1.4) / 1000);
     $: if (canvas && section && width) {
         paintSection();
-    }
-    $: if (canvas2 && d2 && width) {
-        paintD2();
     }
 
     function setTab(t: Tab) {
@@ -773,8 +756,6 @@
             alt = Math.min(s.top, round100(diag.ridge + 1000));
         }
         alt = Math.min(alt, s.top);
-        d2 = null;
-        d2Error = '';
         redraw();
     }
 
@@ -833,7 +814,7 @@
         const ref = flowBase(blendProfiles(low, w.map(v => v / sum)));
         const { until, next } = got[0].s;
         return {
-            profs: got.map((_, i) => buildProfile(levels[i], ref, nz)), offs: got.map(v => v.off), ref, nz,
+            profs: got.map((_, i) => overRidges(buildProfile(levels[i], ref, nz), valley, ridge)), offs: got.map(v => v.off), ref, nz,
             top, want: count,
             label: (when >= until ? `${next} (continues ${modelName(active)})` : modelName(active)) + (top > CEILING_WINDY ? ' + GFS' : ''),
         };
@@ -862,7 +843,7 @@
                 into: field,
                 tick: pacer(t, alive, from + p * part, from + (p + 1) * part),
             });
-            stats.push({ rms: field.rms, lambda: field.lambda });
+            stats.push({ rms: field.rms, lambda: field.lambda, crests: field.crests });
         }
         return { field: field as WaveField, weights, stats, tick: pacer(t, alive, from + (to - from) * 0.88, to) };
     }
@@ -948,7 +929,7 @@
         const ref = flowBase(low);
         // stejné nadmořské výšky bez ohledu na to, kolik vzduchu v údolí stojí
         const lift = Math.round((ref - valley) / DZ);
-        const f = await solveWaves(halve(taper(elev, N, ref), N), N / 2, step() * 2, buildProfile(l, ref), CHECK_LEVELS.map(k => Math.max(1, k - lift)), {
+        const f = await solveWaves(halve(taper(elev, N, ref), N), N / 2, step() * 2, overRidges(buildProfile(l, ref), valley, ridge), CHECK_LEVELS.map(k => Math.max(1, k - lift)), {
             ...physics(), withRotor: false, withEta: false, tick,
         });
         return f.w;
@@ -966,6 +947,13 @@
                     : `Wave strength differs by up to ${num(spread)}× between the ${stats.length} soundings in the area.`);
         } else {
             lines.push('Only one sounding is available, so agreement cannot be assessed.');
+        }
+        // největší rozdíl směru pruhů mezi sondážemi, které mají aspoň třetinu síly té nejsilnější
+        const dirs = stats.filter(s => s.rms > Math.max(...r) / 3 && s.crests === s.crests).map(s => s.crests);
+        const turn = Math.max(0, ...dirs.flatMap(a => dirs.map(b => Math.min(Math.abs(a - b), 180 - Math.abs(a - b)))));
+        const twisted = !calm && turn > TWIST;
+        if (twisted) {
+            lines.push(`The direction of the stripes is uncertain here: it differs by up to ${Math.round(turn / 5) * 5}° between the soundings.`);
         }
         let agree = 0;
         let count = 0;
@@ -1006,7 +994,7 @@
                     : `${modelName(o)}: ${num(s1)} m/s, ${modelName(active)} ${num(s0)} m/s, waves ${same > 0.6 ? 'in the same places' : same > 0.3 ? 'in roughly the same places' : 'in different places'}.`);
             }
         }
-        const even = stats.length > 1 && (calm || spread < 1.8);
+        const even = stats.length > 1 && !twisted && (calm || spread < 1.8);
         trust = {
             combo,
             level: combo
@@ -1119,61 +1107,6 @@
         finish(t);
     }
 
-    async function compareD2() {
-        if (!scene || !sceneGrid) {
-            return;
-        }
-        const s = scene;
-        const g = sceneGrid;
-        const ts = sceneTs;
-        const sec = crossSection(s, point[0], point[1], sectionDir);
-        d2Error = '';
-        const t = begin('Downloading ICON-D2 data');
-        try {
-            const every = 4;
-            const ids = sec.cells.map((_, i) => i).filter(i => i % every === 0);
-            const cols = await fetchIconD2(ids.map(i => fromCell(g, sec.cells[i][0], sec.cells[i][1])), ts);
-            if (scene !== s) {
-                finish(t);
-                return;
-            }
-            const w = sec.dist.map((_, i) => {
-                const c = Math.min(ids.length - 1, Math.floor(i / every));
-                const n1 = Math.min(ids.length - 1, c + 1);
-                const f = (i % every) / every;
-                return sec.z.map(z => d2At(cols[c], z) * (1 - f) + d2At(cols[n1], z) * f);
-            });
-            // náš výpočet zprůměrujeme přes 4 km, aby šlo o srovnatelně hrubý obraz
-            const a: number[] = [];
-            const b: number[] = [];
-            ids.forEach(i => sec.z.forEach((z, k) => {
-                if (z < sec.elev[i] + 500 || z > 9000 || w[i][k] !== w[i][k]) {
-                    return;
-                }
-                let m = 0;
-                let c = 0;
-                for (let q = Math.max(0, i - 4); q <= Math.min(sec.dist.length - 1, i + 4); q++) {
-                    m += sec.w[q][k];
-                    c++;
-                }
-                a.push(m / c);
-                b.push(w[i][k]);
-            }));
-            const top = (v: number[]) => v.slice().sort((p, q) => p - q)[Math.floor(v.length * 0.98)] ?? 0;
-            const same = correlation(a, b);
-            const [ours, theirs] = [top(a), top(b)];
-            const text = theirs < 0.25 && ours < 0.25
-                ? 'Neither calculation shows a pronounced wave in this section.'
-                : theirs < 0.25
-                    ? `ICON-D2 shows no pronounced wave here, this plugin does (up to ${num(ours)} m/s after smoothing). ICON-D2 may miss a short wave, so this alone is not a disagreement.`
-                    : `Strong rising air: ICON-D2 ${num(theirs)} m/s, this plugin ${num(ours)} m/s (smoothed to a comparable grid). The waves are ${same > 0.5 ? 'mostly in the same places.' : same > 0.2 ? 'only partly in the same places.' : 'in different places, so trust the result less.'}`;
-            d2 = { section: { ...sec, w }, text };
-        } catch (err) {
-            d2Error = err instanceof Error ? err.message : 'The comparison failed.';
-        }
-        finish(t);
-    }
-
     function clearMap() {
         overlay?.remove();
         line?.remove();
@@ -1208,12 +1141,11 @@
         v.sort((x, y) => x - y);
         const c995 = v[Math.floor(v.length * 0.995)] ?? 0;
         crest = c995 >= 25 ? Math.round(c995 / 10) * 10 : 0;
-        const tops: AltitudeMap = topMap(s, alt);
         const brk = breakAt(s, alt);
         hasBreak = brk.some(v => v > 0);
         let L_: MapLayer;
         if (layer === 'top') {
-            L_ = { kind: 'top', data: tops, w: wMap(s, alt), show: s.show, crown: s.crown };
+            L_ = { kind: 'top', ...topSlice(s) };
         } else if (layer === 'shape') {
             L_ = { kind: 'field', data: shape, shape: true, brk };
         } else if (layer === 'break') {
@@ -1228,8 +1160,8 @@
             if (diag.breakAlt !== diag.breakAlt) {
                 empty = 'The calculation shows no wave breaking here at this time.';
             }
-        } else if (L_.kind === 'top' && tops.every(v => v !== v)) {
-            empty = `At ${alt} m the wave is too weak to be shown.${calm}`;
+        } else if (L_.kind === 'top' && s.crown.every(v => v !== v)) {
+            empty = `The wave does not reach ${SWAY} m of up and down motion anywhere here, so it has no wave top.${calm}`;
         } else if (L_.kind === 'field' && diag.maxW < 0.3) {
             empty = `There is almost no wave here at this time.${calm}`;
         }
@@ -1381,7 +1313,7 @@
     const sectionBottom = (s: Scene) => Math.max(0, s.valley - 200);
     const sectionHeight = (s: Scene) => (s.top > CEILING ? 400 : 330);
     const sectionOpts = (s: Scene) => ({
-        width, hot, height: sectionHeight(s), zMin: sectionBottom(s), zMax: s.top, alt, clouds: showWave,
+        width, hot, height: sectionHeight(s), zMin: sectionBottom(s), zMax: s.top, alt: usesAlt ? alt : null, clouds: showWave,
         topData: s.prof.topData, ridge: s.ridge,
         wind: diag ? `Wind from ${SIDES[Math.round(diag.wind.dir / 45) % 8]} (${Math.round(diag.wind.dir)}°), ${Math.round(diag.wind.speed * 3.6)} km/h at ridge height` : '',
     });
@@ -1392,12 +1324,6 @@
         }
         view = drawSection(canvas, section, sectionOpts(scene));
         stretch = view.stretch;
-    }
-
-    function paintD2() {
-        if (d2 && scene) {
-            drawSection(canvas2, d2.section, { ...sectionOpts(scene), topData: scene.top, plain: true });
-        }
     }
 
     /** Rozsvítí nebo zhasne čáru stropu. */
@@ -1531,8 +1457,6 @@
             if (x > a && x < b && y > a && y < b) {
                 point = [x, y];
                 pointLL = { lat, lon };
-                d2 = null;
-                d2Error = '';
                 redraw();
                 return;
             }
@@ -1590,6 +1514,7 @@
     .hv-row { display: flex; gap: 14px; margin-bottom: 10px; }
     .hv-row label { flex: 1; min-width: 0; font-size: 12px; }
     .hv-row select, .hv-row input { display: block; width: 100%; margin-top: 4px; }
+    .hv-row input:disabled { opacity: 0.35; cursor: not-allowed; }
     .hv-row select { padding: 5px; color: #191919; background: #fff; border: 0; border-radius: 4px; }
     .hv-buttons { flex-wrap: wrap; margin-top: 14px; }
     .hv-buttons button { cursor: pointer; }
@@ -1625,7 +1550,6 @@
     }
     canvas { display: block; border-radius: 4px; cursor: crosshair; }
     .hv-tip { font-size: 12px; min-height: 18px; margin-top: 4px; font-variant-numeric: tabular-nums; }
-    .hv-text { font-size: 13px; line-height: 1.55; margin: 4px 0 8px; }
     ul { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.55; }
     .hv-bars {
         display: flex; align-items: flex-end; gap: 1px; height: 68px;

@@ -540,9 +540,42 @@ export function shapeMap(s: Scene, alt: number): Float32Array {
 /** Výška [m n. m.] v každé buňce, NaN = nic */
 export type AltitudeMap = Float32Array;
 
-/** Strop vlny ve stoupajících pruzích zvolené výšky. Jinde NaN. */
-export function topMap(s: Scene, alt: number): AltitudeMap {
-    return wMap(s, alt).map((v, q) => (v >= s.show * 0.8 ? s.crown[q] : NaN));
+/** Průřez vlnou ve výšce jejího stropu. */
+export interface TopSlice {
+    /** strop vlny [m n. m.], NaN = vlna je příliš slabá */
+    crown: AltitudeMap;
+    /** svislý pohyb ve výšce stropu v poměru k síle okolní vlny, asi −1 až 1; bez stropu 0 */
+    swing: Float32Array;
+}
+
+/**
+ * Strop je hladká plocha, takže řez podél ní pruhy netrhá. U stropu je pohyb slabý už z definice,
+ * proto se neporovnává s pevnou rychlostí, ale s průměrnou silou vlny asi do 10 km okolo.
+ */
+export function topSlice(s: Scene): TopSlice {
+    const { n, crown } = s;
+    const nn = n * n;
+    const swing = new Float32Array(nn);
+    const power = new Float32Array(nn);
+    const known = new Float32Array(nn);
+    for (let q = 0; q < nn; q++) {
+        const z = crown[q];
+        if (z !== z) {
+            continue;
+        }
+        const x = Math.min(s.nl - 1.001, Math.max(0, (z - s.ref) / s.lz));
+        const k = Math.floor(x);
+        swing[q] = s.w[k][q] + (s.w[k + 1][q] - s.w[k][q]) * (x - k);
+        power[q] = swing[q] ** 2;
+        known[q] = 1;
+    }
+    const r = Math.max(1, Math.round((6 * n) / 256));
+    wideMean(power, n, r);
+    wideMean(known, n, r);
+    for (let q = 0; q < nn; q++) {
+        swing[q] = crown[q] === crown[q] ? swing[q] / Math.max(0.03, Math.sqrt((2 * power[q]) / known[q])) : 0;
+    }
+    return { crown, swing };
 }
 
 export type TopReason = 'edge' | 'cloud' | 'layer' | 'breaks' | 'wind' | 'fades';
